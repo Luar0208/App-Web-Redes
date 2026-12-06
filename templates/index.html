@@ -1,23 +1,13 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <title>Ejemplo GET y POST</title>
-</head>
-<body>
-    <h2>Ejemplo GET y POST con Flask</h2>
+{% extends "base.html" %}
 
-    <h3>Formulario GET</h3>
-    <form action="/procesar" method="GET">
-        <input type="text" name="nombre" placeholder="Nombre (GET)">
-        <button type="submit">Enviar GET</button>
-    </form>
+{% block content %}
+<form action="{{ url_for('registro') }}" method="POST" class="form" autocomplete="off">
+    <label for="username">Usuario</label>
+    <input type="text" id="username" name="username" maxlength="50" required autofocus>
 
-    <br><br>
+    <label for="password">Contraseña</label>
+    <input type="password" id="password" name="password" minlength="6" required>
 
-    <h3>Formulario POST</h3>
-    <form action="/procesar" method="POST">
-        <input type="text" name="nombre" placeholder="Nombre (POST)">
-        <button type="submit">Enviar POST</button>
-    </form>
-</body>
-</html>
+    <button type="submit">Registrarse</button>
+</form>
+{% endblock %}
