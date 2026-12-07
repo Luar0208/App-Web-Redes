@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+
+{% block title %}Panel{% endblock %}
+{% block heading %}Panel{% endblock %}
+
+{% block content %}
+<p>Bienvenido, <strong>{{ username }}</strong>.</p>
+<p>Has iniciado sesión correctamente.</p>
+
+<a class="button" href="{{ url_for('logout') }}">Cerrar sesión</a>
+{% endblock %}

@@ -3,12 +3,22 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}Registro de usuarios{% endblock %}</title>
+    <title>{% block title %}App Web Redes{% endblock %}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
 <body>
     <main class="card">
-        <h1>Registro de usuarios</h1>
+        <nav class="nav">
+            <a href="{{ url_for('index') }}">Inicio</a>
+            {% if session.get('user_id') %}
+                <a href="{{ url_for('panel') }}">Panel</a>
+                <a href="{{ url_for('logout') }}">Salir ({{ session.get('username') }})</a>
+            {% else %}
+                <a href="{{ url_for('login') }}">Iniciar sesión</a>
+            {% endif %}
+        </nav>
+
+        <h1>{% block heading %}{% endblock %}</h1>
 
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}

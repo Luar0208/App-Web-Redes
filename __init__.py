@@ -1,8 +1,9 @@
 import os
+from functools import wraps
 
 import pymysql
-from flask import Flask, flash, redirect, render_template, request, url_for
-from werkzeug.security import generate_password_hash
+from flask import Flask, flash, redirect, render_template, request, session, url_for
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from db import get_db, init_db
 
@@ -28,6 +29,17 @@ URL_PREFIX = os.environ.get("URL_PREFIX", "/raul")
 app.wsgi_app = PrefixMiddleware(app.wsgi_app, URL_PREFIX)
 
 init_db()
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapped(*args, **kwargs):
+        if "user_id" not in session:
+            flash("Inicia sesión para continuar.", "error")
+            return redirect(url_for("login"))
+        return view(*args, **kwargs)
+
+    return wrapped
 
 
 @app.get("/")
@@ -72,7 +84,59 @@ def registro():
             conn.close()
 
     flash(f"Usuario '{username}' registrado correctamente.", "success")
+    return redirect(url_for("login"))
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if request.method == "POST":
+        username = request.form.get("username", "").strip()
+        password = request.form.get("password", "")
+
+        if not username or not password:
+            flash("Usuario y contraseña son obligatorios.", "error")
+            return redirect(url_for("login"))
+
+        conn = None
+        try:
+            conn = get_db()
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, username, password_hash FROM users WHERE username = %s",
+                    (username,),
+                )
+                user = cur.fetchone()
+        except Exception as exc:
+            flash(f"Error de base de datos: {exc}", "error")
+            return redirect(url_for("login"))
+        finally:
+            if conn:
+                conn.close()
+
+        if user and check_password_hash(user["password_hash"], password):
+            session.clear()
+            session["user_id"] = user["id"]
+            session["username"] = user["username"]
+            flash(f"Bienvenido, {user['username']}.", "success")
+            return redirect(url_for("panel"))
+
+        flash("Usuario o contraseña incorrectos.", "error")
+        return redirect(url_for("login"))
+
+    return render_template("login.html")
+
+
+@app.get("/logout")
+def logout():
+    session.clear()
+    flash("Sesión cerrada.", "success")
     return redirect(url_for("index"))
+
+
+@app.get("/panel")
+@login_required
+def panel():
+    return render_template("panel.html", username=session.get("username"))
 
 
 if __name__ == "__main__":

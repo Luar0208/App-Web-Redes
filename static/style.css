@@ -22,6 +22,24 @@ body {
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.08);
 }
 
+.nav {
+    display: flex;
+    gap: 1rem;
+    justify-content: center;
+    flex-wrap: wrap;
+    margin-bottom: 1.2rem;
+    font-size: 0.85rem;
+}
+
+.nav a {
+    color: #2563eb;
+    text-decoration: none;
+}
+
+.nav a:hover {
+    text-decoration: underline;
+}
+
 h1 {
     margin: 0 0 1.5rem;
     font-size: 1.4rem;
@@ -51,7 +69,9 @@ input:focus {
     border-color: #3b82f6;
 }
 
-button {
+button,
+.button {
+    display: block;
     margin-top: 0.8rem;
     padding: 0.7rem;
     border: 0;
@@ -60,11 +80,33 @@ button {
     color: #fff;
     font-size: 1rem;
     font-weight: 600;
+    text-align: center;
+    text-decoration: none;
     cursor: pointer;
 }
 
-button:hover {
+button {
+    width: 100%;
+}
+
+button:hover,
+.button:hover {
     background: #1d4ed8;
+}
+
+.hint {
+    margin: 1rem 0 0;
+    font-size: 0.85rem;
+    text-align: center;
+}
+
+.hint a {
+    color: #2563eb;
+    text-decoration: none;
+}
+
+.hint a:hover {
+    text-decoration: underline;
 }
 
 .msg {

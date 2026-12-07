@@ -1,5 +1,8 @@
 {% extends "base.html" %}
 
+{% block title %}Registro{% endblock %}
+{% block heading %}Registro de usuarios{% endblock %}
+
 {% block content %}
 <form action="{{ url_for('registro') }}" method="POST" class="form" autocomplete="off">
     <label for="username">Usuario</label>
@@ -10,4 +13,6 @@
 
     <button type="submit">Registrarse</button>
 </form>
+
+<p class="hint">¿Ya tienes cuenta? <a href="{{ url_for('login') }}">Inicia sesión</a></p>
 {% endblock %}
