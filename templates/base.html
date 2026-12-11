@@ -9,11 +9,12 @@
 <body>
     <main class="card">
         <nav class="nav">
-            <a href="{{ url_for('index') }}">Inicio</a>
+            <a href="{{ url_for('leagues') }}">Ligas</a>
             {% if session.get('user_id') %}
-                <a href="{{ url_for('panel') }}">Panel</a>
+                <a href="{{ url_for('panel') }}">Mis equipos</a>
                 <a href="{{ url_for('logout') }}">Salir ({{ session.get('username') }})</a>
             {% else %}
+                <a href="{{ url_for('index') }}">Registro</a>
                 <a href="{{ url_for('login') }}">Iniciar sesión</a>
             {% endif %}
         </nav>

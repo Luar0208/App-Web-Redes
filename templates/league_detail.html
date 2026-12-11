@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+
+{% block title %}{{ league.name }}{% endblock %}
+{% block heading %}{{ league.name }}{% endblock %}
+
+{% block content %}
+{% if session.get('user_id') %}
+    {% if my_team %}
+        <a class="button" href="{{ url_for('team_detail', team_id=my_team.id) }}">Ir a mi equipo</a>
+    {% else %}
+        <a class="button" href="{{ url_for('team_new', league_id=league.id) }}">Crear equipo</a>
+    {% endif %}
+{% else %}
+    <p class="hint"><a href="{{ url_for('login') }}">Inicia sesión</a> para crear un equipo.</p>
+{% endif %}
+
+{% if teams %}
+<ul class="list">
+    {% for team in teams %}
+    <li>
+        <a class="list-item" href="{{ url_for('team_detail', team_id=team.id) }}">
+            <span>{{ team.name }}</span>
+            <span class="muted">{{ team.username }}</span>
+        </a>
+    </li>
+    {% endfor %}
+</ul>
+{% else %}
+<p class="hint">Esta liga todavía no tiene equipos.</p>
+{% endif %}
+
+<p class="hint"><a href="{{ url_for('leagues') }}">Volver a las ligas</a></p>
+{% endblock %}

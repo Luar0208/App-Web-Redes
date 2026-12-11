@@ -5,18 +5,25 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 
 ## [Unreleased]
 
+### Planned
+- Editar y eliminar ligas/equipos con permisos de dueño.
+- Partidos, calendario y clasificación.
+
+## [2026-12-11]
+
 ### Added
-- Ruta de salud `/healthz` (propuesta).
-- Protección CSRF con Flask-WTF (propuesto).
+- Modelo de datos de ligas, equipos y jugadores (`leagues`, `teams`, `players`).
+- Rutas y plantillas para listar/crear ligas y ver su detalle.
+- Creación de un equipo por usuario y liga, con nombre único por liga.
+- Gestión de jugadores: añadir y quitar (nombre + dorsal obligatorio, dorsal
+  único por equipo, 1–99).
+- Panel "Mis equipos" con los equipos del usuario y su liga.
+- Autorización: solo el capitán puede modificar su equipo.
 
 ### Changed
-- Manejo de errores de BD: log en servidor y mensaje genérico al usuario (pendiente).
-
-### Fixed
-- Endurecer configuración de sesiones (cookies `HTTPONLY`, `SAMESITE`, `SECURE`) (pendiente).
-- `SECRET_KEY` obligatoria desde entorno (pendiente).
-- Fijar versiones exactas en `requirements.txt` (pendiente).
-- Corregir `.env.example` con la cuenta real de Alwaysdata (pendiente).
+- La portada redirige a `/ligas` cuando hay sesión iniciada.
+- Navegación actualizada a Ligas / Mis equipos / Registro / Iniciar sesión.
+- Alcance de seguridad reducido a autenticación y autorización.
 
 ## [2026-12-10]
 

@@ -1,8 +1,19 @@
 # App-Web-Redes
 
-Aplicación web educativa hecha con **Flask**: registro de usuarios, inicio/cierre
-de sesión y un panel protegido, con persistencia en **MySQL**. Se despliega en
-**Alwaysdata** como sitio Python WSGI y se sirve bajo el prefijo `/raul`.
+Aplicación web educativa hecha con **Flask** para **crear ligas de fútbol**.
+Un usuario se registra e inicia sesión, crea una liga, crea un equipo para
+participar en ella y, como capitán, añade o quita jugadores de su equipo.
+Persistencia en **MySQL**; se despliega en **Alwaysdata** como sitio Python WSGI
+bajo el prefijo `/raul`.
+
+## Funcionalidad
+
+- Registro e inicio de sesión.
+- Crear ligas y ver el listado de ligas.
+- Crear un equipo por liga (un equipo por usuario y liga).
+- Ver el detalle de cada equipo y sus jugadores.
+- Añadir/quitar jugadores (nombre + dorsal obligatorio, único por equipo).
+- Panel "Mis equipos".
 
 ## Stack
 
@@ -14,10 +25,10 @@ de sesión y un panel protegido, con persistencia en **MySQL**. Se despliega en
 ## Estructura
 
 ```
-__init__.py      # app Flask, rutas y middleware de prefijo
-db.py            # conexión MySQL y creación de la tabla users
-templates/       # base, registro, login y panel
-static/          # estilos
+__init__.py          # app Flask, rutas y middleware de prefijo
+db.py                # conexión MySQL y creación del esquema
+templates/           # base, auth, ligas, equipos y panel
+static/style.css     # estilos
 requirements.txt
 .env.example
 ```
@@ -68,11 +79,25 @@ En producción estas variables se configuran en el panel de Alwaysdata. El archi
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| GET | `/` | Registro |
+| GET | `/` | Registro, o redirección a ligas si hay sesión |
 | POST | `/registro` | Alta de usuario |
 | GET/POST | `/login` | Inicio de sesión |
 | GET | `/logout` | Cierre de sesión |
-| GET | `/panel` | Panel protegido |
+| GET | `/ligas` | Listado de ligas |
+| GET/POST | `/ligas/nueva` | Crear liga |
+| GET | `/ligas/<id>` | Detalle de liga |
+| GET/POST | `/ligas/<id>/equipo/nuevo` | Crear equipo |
+| GET | `/equipos/<id>` | Detalle del equipo |
+| POST | `/equipos/<id>/jugadores` | Añadir jugador |
+| POST | `/equipos/<id>/jugadores/<pid>/eliminar` | Quitar jugador |
+| GET | `/panel` | Mis equipos |
+
+## Uso
+
+1. Regístrate e inicia sesión.
+2. En **Ligas**, crea una liga o entra en una existente.
+3. Dentro de la liga, pulsa **Crear equipo** (uno por usuario y liga).
+4. En tu equipo, añade jugadores (nombre y dorsal) y quítalos cuando quieras.
 
 ## Despliegue en Alwaysdata
 
@@ -93,7 +118,7 @@ En producción estas variables se configuran en el panel de Alwaysdata. El archi
    - **Virtualenv directory:** `/home/practicaredes2026/raul/env`
    - **Environment variables:** `DB_*`, `SECRET_KEY`, `URL_PREFIX`
    - **Force HTTPS:** activado
-4. Reinicia el sitio desde el panel.
+4. Reinicia el sitio desde el panel (las tablas nuevas se crean al arrancar).
 5. Si algo falla, revisa `/home/practicaredes2026/admin/logs/uwsgi/[id].log`.
 
 ### Actualizar la web
@@ -108,10 +133,13 @@ source env/bin/activate && python -m pip install -r requirements.txt
 
 ## Seguridad
 
-- No subir `.env` ni credenciales al repositorio.
-- Usar una `SECRET_KEY` larga y aleatoria.
-- Servir siempre por HTTPS.
-- No mostrar excepciones internas al usuario final (pendiente de mejora).
+El alcance se limita a:
+
+- **Autenticación:** registro + login con sesión (`login_required`).
+- **Autorización:** solo el capitán del equipo puede añadir o quitar jugadores;
+  se comprueba en el servidor (`team.user_id == session["user_id"]`).
+
+No subir `.env` ni credenciales al repositorio.
 
 ## Estado del proyecto
 

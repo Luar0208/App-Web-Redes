@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}Ligas{% endblock %}
+{% block heading %}Ligas{% endblock %}
+
+{% block content %}
+<a class="button" href="{{ url_for('league_new') }}">Crear liga</a>
+
+{% if leagues %}
+<ul class="list">
+    {% for league in leagues %}
+    <li>
+        <a class="list-item" href="{{ url_for('league_detail', league_id=league.id) }}">
+            <span>{{ league.name }}</span>
+            <span class="muted">{{ league.team_count }} equipo(s)</span>
+        </a>
+    </li>
+    {% endfor %}
+</ul>
+{% else %}
+<p class="hint">Todavía no hay ligas. ¡Crea la primera!</p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block title %}Nuevo equipo{% endblock %}
+{% block heading %}Crear equipo en {{ league.name }}{% endblock %}
+
+{% block content %}
+<form action="{{ url_for('team_new', league_id=league.id) }}" method="POST" class="form" autocomplete="off">
+    <label for="name">Nombre del equipo</label>
+    <input type="text" id="name" name="name" maxlength="100" required autofocus>
+
+    <button type="submit">Crear equipo</button>
+</form>
+
+<p class="hint"><a href="{{ url_for('league_detail', league_id=league.id) }}">Volver a la liga</a></p>
+{% endblock %}

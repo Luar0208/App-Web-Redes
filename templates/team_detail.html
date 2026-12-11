@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+
+{% block title %}{{ team.name }}{% endblock %}
+{% block heading %}{{ team.name }}{% endblock %}
+
+{% block content %}
+<p class="muted">
+    Liga:
+    <a href="{{ url_for('league_detail', league_id=team.league_id) }}">{{ team.league_name }}</a>
+</p>
+<p class="muted">Capitán: {{ team.username }}</p>
+
+<h2>Jugadores</h2>
+
+{% if players %}
+<ul class="list">
+    {% for player in players %}
+    <li class="list-item">
+        <span>{{ player.name }}</span>
+        <span class="stack">
+            <span class="muted">#{{ player.number }}</span>
+            {% if is_owner %}
+            <form class="inline-form" action="{{ url_for('player_delete', team_id=team.id, player_id=player.id) }}" method="POST">
+                <button type="submit" class="btn-danger">Quitar</button>
+            </form>
+            {% endif %}
+        </span>
+    </li>
+    {% endfor %}
+</ul>
+{% else %}
+<p class="hint">Este equipo todavía no tiene jugadores.</p>
+{% endif %}
+
+{% if is_owner %}
+<h2>Añadir jugador</h2>
+
+<form action="{{ url_for('player_add', team_id=team.id) }}" method="POST" class="form" autocomplete="off">
+    <label for="name">Nombre</label>
+    <input type="text" id="name" name="name" maxlength="100" required>
+
+    <label for="number">Dorsal</label>
+    <input type="number" id="number" name="number" min="1" max="99" required>
+
+    <button type="submit">Añadir jugador</button>
+</form>
+{% endif %}
+{% endblock %}

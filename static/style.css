@@ -100,6 +100,63 @@ button:hover,
     text-align: center;
 }
 
+.list {
+    list-style: none;
+    margin: 1.2rem 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.list-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.7rem 0.8rem;
+    background: #f8fafc;
+    border: 1px solid #e4e7eb;
+    border-radius: 8px;
+}
+
+.muted {
+    color: #616e7c;
+    font-size: 0.85rem;
+    white-space: nowrap;
+}
+
+a.list-item {
+    text-decoration: none;
+    color: inherit;
+}
+
+a.list-item:hover {
+    border-color: #2563eb;
+}
+
+.stack {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+}
+
+.inline-form {
+    margin: 0;
+}
+
+.btn-danger {
+    width: auto;
+    margin: 0;
+    padding: 0.35rem 0.6rem;
+    font-size: 0.8rem;
+    background: #dc2626;
+}
+
+.btn-danger:hover {
+    background: #b91c1c;
+}
+
 .hint a {
     color: #2563eb;
     text-decoration: none;

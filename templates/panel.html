@@ -1,11 +1,28 @@
 {% extends "base.html" %}
 
-{% block title %}Panel{% endblock %}
-{% block heading %}Panel{% endblock %}
+{% block title %}Mis equipos{% endblock %}
+{% block heading %}Mis equipos{% endblock %}
 
 {% block content %}
-<p>Bienvenido, <strong>{{ username }}</strong>.</p>
-<p>Has iniciado sesión correctamente.</p>
+<p class="muted">Hola, {{ username }}.</p>
 
-<a class="button" href="{{ url_for('logout') }}">Cerrar sesión</a>
+{% if teams %}
+<ul class="list">
+    {% for team in teams %}
+    <li>
+        <a class="list-item" href="{{ url_for('team_detail', team_id=team.id) }}">
+            <span>{{ team.name }}</span>
+            <span class="muted">{{ team.league_name }}</span>
+        </a>
+    </li>
+    {% endfor %}
+</ul>
+{% else %}
+<p class="hint">
+    Todavía no tienes equipos.
+    <a href="{{ url_for('leagues') }}">Explora las ligas</a> para crear uno.
+</p>
+{% endif %}
+
+<p class="hint"><a href="{{ url_for('leagues') }}">Ver todas las ligas</a></p>
 {% endblock %}
