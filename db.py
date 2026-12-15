@@ -1,18 +1,29 @@
 import os
+from pathlib import Path
 
 import pymysql
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(Path(__file__).with_name(".env"))
+
+
+def _env(name):
+    value = os.environ.get(name)
+    if not value:
+        raise RuntimeError(
+            f"Falta la variable de entorno {name}. "
+            "Definela en .env o en el panel de Alwaysdata."
+        )
+    return value
 
 
 def get_db():
     return pymysql.connect(
-        host=os.environ.get("DB_HOST", "mysql-raul.alwaysdata.net"),
+        host=_env("DB_HOST"),
         port=int(os.environ.get("DB_PORT", "3306")),
-        user=os.environ.get("DB_USER", "raul"),
-        password=os.environ.get("DB_PASSWORD", ""),
-        database=os.environ.get("DB_NAME", "database_appweb"),
+        user=_env("DB_USER"),
+        password=_env("DB_PASSWORD"),
+        database=_env("DB_NAME"),
         charset="utf8mb4",
         cursorclass=pymysql.cursors.DictCursor,
     )
@@ -63,12 +74,17 @@ def init_db():
         """,
     ]
 
+    conn = None
     try:
         conn = get_db()
         with conn.cursor() as cur:
             for statement in statements:
                 cur.execute(statement)
         conn.commit()
-        conn.close()
     except Exception as exc:
-        print(f"[db] No se pudo inicializar la base de datos: {exc}")
+        if conn:
+            conn.rollback()
+        print(f"[db] No se pudo inicializar la base de datos: {exc}", flush=True)
+    finally:
+        if conn:
+            conn.close()
