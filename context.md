@@ -22,7 +22,8 @@ datos se guardan en **MySQL de Alwaysdata**. La app se sirve bajo el prefijo de 
 
 ## Plan acordado (2026-12-17) — implementado
 
-El plan funcional cerrado el 2026-12-17 ya está implementado en el código actual:
+El plan funcional cerrado el 2026-12-17 ya está implementado y desplegado (commit
+`c998c93`) en el código actual:
 admin global, entrenadores, plantillas, calendario, partidos, eventos, sanciones,
 Elo, predicción local, CSRF, `manage.py` y pruebas de lógica pura. Se mantiene aquí
 como referencia de las decisiones y reglas acordadas.
@@ -489,6 +490,22 @@ ssh alwaysdata-deploy 'tail -n 50 ~/admin/logs/uwsgi/1117373.log'
 Resultado del primer despliegue (2026-12-15): checkout `8fc2140`, dependencias ya
 satisfechas, restart HTTP 204 y `/raul/` respondiendo **200**.
 
+Resultado del despliegue de la liga completa (2026-12-17):
+
+- Commit desplegado: `c998c93` (`feat: implementa liga completa con roles, partidos,
+  sanciones y Elo`), subido a `origin/develop` y a `deploy/develop`.
+- Copia de seguridad previa: `/home/practicaredes2026/backups/pre-liga-2026-12-17-213415.sql`
+  (4 tablas del esquema anterior, `chmod 600`).
+- Migración idempotente aplicada: tablas `leagues`, `teams`, `players`, `users`,
+  `matches`, `match_lineups` y `match_events`; columnas nuevas verificadas en todas.
+- Datos existentes conservados: 4 usuarios `user`, 1 liga en `draft`, 1 equipo
+  inscrito y 2 jugadores activos; todavía no hay ningún admin.
+- Comprobación HTTP: `/raul/`, `/raul/ligas` y `/raul/login` responden 200;
+  `/raul/admin` responde 302 (redirección a login sin sesión).
+- El hook registró `ERROR: restart devolvio HTTP 401` al llamar a la API de
+  Alwaysdata; el token de `~/.deploy.env` debe renovarse. Aun así uWSGI se reinició
+  esa misma noche y la app nueva quedó sirviendo con el esquema migrado.
+
 ### Rollback / cambiar rama
 
 - **Volver a un commit anterior:** desplegar un commit/tag concreto a `develop`
@@ -523,7 +540,8 @@ Problemas frecuentes:
   el alias `alwaysdata-deploy` no se usa.
 - **El push no despliega** → la rama empujada no es `develop` (el hook la ignora).
 - **`AVISO: faltan SITE_ID/API_TOKEN/ACCOUNT`** → `~/.deploy.env` incompleto.
-- **Restart falla (≠204)** → token caducado/incorrecto o Site ID erróneo.
+- **Restart falla (≠204)** → token caducado/incorrecto o Site ID erróneo. Ocurrió
+  HTTP 401 el 2026-12-17; renovar `API_TOKEN` en `~/.deploy.env`.
 - **Error al importar la app** → revisar log de uWSGI y variables de entorno del
   panel (BD).
 - **`Access denied for user 'raul'... (using password: NO)`** → el sitio usaba los
@@ -542,6 +560,8 @@ Problemas frecuentes:
   por 5 amarillas, doble amarilla y roja; Elo de equipo y jugador; predicción local
   Elo+Poisson sin snapshots; 3-0 administrativos sin Elo; CSRF y primer admin por
   `manage.py create-admin`. Detalle completo en “Plan acordado (2026-12-17)”.
+  Desplegado en Alwaysdata el 2026-12-17 (commit `c998c93`) con copia previa de la
+  BD y migración verificada; pendiente renovar el `API_TOKEN` del hook.
 - **2026-12-15 — Corrección de acceso a BD:** el sitio no tenía variables de
   entorno y `db.py` caía en valores por defecto de otra cuenta (`mysql-raul`,
   usuario `raul`), provocando `Access denied` al registrar. Solución: `~/raul/.env`
@@ -577,11 +597,11 @@ Problemas frecuentes:
 
 Resumen; el detalle está en `CHANGELOG.md`.
 
-- **2026-12-17:** plan funcional cerrado e **implementado**: admin global,
-  entrenadores, plantillas de 25, generador, calendario doble vuelta, partidos,
-  alineaciones, eventos, sanciones, Elo, predicción local, CSRF, `manage.py`, nuevas
-  plantillas/estilos y pruebas de `football.py`. Pendiente de desplegar y probar con
-  la BD real de Alwaysdata.
+- **2026-12-17:** plan funcional cerrado e **implementado y desplegado** (commit
+  `c998c93`): admin global, entrenadores, plantillas de 25, generador, calendario
+  doble vuelta, partidos, alineaciones, eventos, sanciones, Elo, predicción local,
+  CSRF, `manage.py`, nuevas plantillas/estilos y pruebas de `football.py`. Migración
+  aplicada en la BD real con copia previa; pendiente crear admin y prueba manual.
 - **2026-12-15:** despliegue automático con `git push deploy develop` (bare repo +
   hook + restart API); clave SSH dedicada; corrección del acceso a la BD
   (`~/raul/.env` + `db.py` sin defaults de otra cuenta), registro verificado.
@@ -595,16 +615,15 @@ Resumen; el detalle está en `CHANGELOG.md`.
 
 ## Pendientes / roadmap
 
-Implementación local completada (lógica, rutas, plantillas, CSRF, estilos y pruebas
-unitarias de `football.py`). Próximos pasos:
+Implementación desplegada en Alwaysdata (commit `c998c93`) con copia previa de la BD
+y migración verificada; 21 pruebas unitarias en verde. Próximos pasos:
 
-1. Copia de seguridad: `flask --app manage backup-db` contra la BD real.
-2. Desplegar en Alwaysdata (`git push deploy develop`) y ejecutar
-   `flask --app manage init-db` si el arranque no aplicó la migración.
-3. Crear/promocionar el primer admin con `flask --app manage create-admin`.
-4. Prueba manual con BD real: liga con 2+ equipos de 13+ jugadores, calendario,
+1. Renovar `API_TOKEN` en `~/.deploy.env` para que el hook reinicie sin HTTP 401.
+2. Crear/promocionar el primer admin con `flask --app manage create-admin`
+   (actualmente hay 4 usuarios `user` y ningún admin).
+3. Prueba manual con BD real: liga con 2+ equipos de 13+ jugadores, calendario,
    alineaciones, eventos, sanción, Elo y predicción.
-5. Opcional: adaptación/documentación para PythonAnywhere y `DEFENSA.md`.
+4. Opcional: adaptación/documentación para PythonAnywhere y `DEFENSA.md`.
 
 Pendiente de decisión: ninguna; el plan está cerrado.
 
