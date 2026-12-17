@@ -10,10 +10,14 @@ bajo el prefijo `/raul`.
 
 - Registro e inicio de sesión con sesiones firmadas y CSRF en todos los POST.
 - Roles: **admin global**, **entrenador** (`teams.user_id`) y usuario de solo lectura.
+- Los equipos pueden quedar **sin dueño**: solo los gestiona un admin y conservan
+  plantilla, historial, Elo y partidos.
 - Ligas en estado borrador, activa y finalizada; crear, editar, iniciar, reiniciar,
   finalizar y eliminar (admin).
-- Equipos con entrenador asignado por el admin; plantilla máxima de 25 jugadores y
-  3 porteros; dorsales de portero 1/13/25 y de campo 2–25, únicos por equipo.
+- Objetivo opcional de equipos por liga (2–64); el admin puede crear los que faltan
+  como equipos sin dueño con plantilla generada.
+- Equipos con entrenador opcional asignado por el admin; plantilla máxima de 25
+  jugadores y 3 porteros; dorsales de portero 1/13/25 y de campo 2–25, únicos por equipo.
 - Generador de plantilla: completa hasta 25 jugadores con 23 de campo + 2 porteros
   cuando hay dorsales disponibles.
 - Al iniciar la liga se exigen mínimo 13 jugadores activos y 1–3 porteros por
@@ -23,6 +27,8 @@ bajo el prefijo `/raul`.
   impar de equipos.
 - Partidos con mínimo 7 disponibles: si hay 11+, alineación exacta de 11 (10 de
   campo + 1 portero designado); con 7–10, todos; con menos de 7, 3-0 administrativo.
+- Autocompletado de alineaciones: prioriza portero real y Elo, elige capitán y
+  guarda una alineación válida con un clic.
 - Eventos: goles, asistencias, amarillas y rojas directas; doble amarilla expulsa.
 - Sanciones acumulativas: 5 amarillas (1 partido y reset), doble amarilla (1),
   roja directa (1) y roja + 5.ª amarilla (2); se cumplen en el siguiente partido
@@ -89,7 +95,8 @@ python -m unittest discover -s tests -v
 ```
 
 Las pruebas cubren calendario par/impar, alineaciones de 11/7–10/<7, regla de
-portero, sanciones, Elo, clasificación, predicción y generador de plantilla.
+portero, autocompletado por Elo, sanciones, Elo, clasificación, predicción,
+generador de plantilla y nombres de equipos sin colisiones.
 
 ## Variables de entorno
 
@@ -117,14 +124,15 @@ se cargan desde `~/raul/.env` (`chmod 600`, no versionado).
 | GET | `/panel` | Mis equipos |
 | GET | `/ligas` | Listado de ligas |
 | GET | `/ligas/<id>` | Detalle, clasificación y calendario |
-| GET/POST | `/ligas/nueva` | Crear liga (admin) |
-| GET/POST | `/ligas/<id>/editar` | Editar liga (admin) |
+| GET/POST | `/ligas/nueva` | Crear liga con objetivo opcional (admin) |
+| GET/POST | `/ligas/<id>/editar` | Editar liga y objetivo en borrador (admin) |
+| POST | `/ligas/<id>/completar` | Crear los equipos que faltan hasta el objetivo (admin) |
 | POST | `/ligas/<id>/iniciar` | Iniciar liga y generar calendario (admin) |
 | POST | `/ligas/<id>/reiniciar` | Reiniciar liga (admin) |
 | POST | `/ligas/<id>/finalizar` | Finalizar liga (admin) |
 | POST | `/ligas/<id>/eliminar` | Eliminar liga (admin) |
 | GET | `/ligas/<id>/sanciones` | Tabla de sanciones |
-| GET/POST | `/ligas/<id>/equipo/nuevo` | Crear equipo y asignar entrenador (admin) |
+| GET/POST | `/ligas/<id>/equipo/nuevo` | Crear equipo con entrenador opcional (admin) |
 | GET | `/equipos/<id>` | Detalle del equipo y plantilla |
 | POST | `/equipos/<id>/jugadores` | Añadir jugador (admin/entrenador) |
 | POST | `/equipos/<id>/jugadores/generar` | Generar plantilla (admin/entrenador) |
@@ -138,7 +146,7 @@ se cargan desde `~/raul/.env` (`chmod 600`, no versionado).
 | POST | `/admin/usuarios/<id>/rol` | Cambiar rol (admin) |
 | POST | `/admin/usuarios/<id>/eliminar` | Eliminar usuario (admin) |
 | GET | `/partidos/<id>` | Detalle, alineaciones, eventos y predicción |
-| GET/POST | `/partidos/<id>/equipo/<tid>/alineacion` | Guardar alineación (admin) |
+| GET/POST | `/partidos/<id>/equipo/<tid>/alineacion` | Guardar o autocompletar alineación (admin) |
 | POST | `/partidos/<id>/iniciar` | Iniciar partido (admin) |
 | POST | `/partidos/<id>/finalizar` | Finalizar partido (admin) |
 | POST | `/partidos/<id>/eventos` | Añadir evento (admin) |
@@ -149,12 +157,13 @@ Con `URL_PREFIX=/raul`, las rutas cuelgan de `/raul` (p. ej. `/raul/ligas`).
 ## Uso rápido
 
 1. Crea el primer admin con `flask --app manage create-admin`.
-2. Entra como admin, crea una liga y crea al menos dos equipos asignando un
-   entrenador a cada uno.
+2. Entra como admin, crea una liga con objetivo de equipos y crea al menos dos
+   equipos, con entrenador o sin dueño. Puedes usar **Completar liga** para generar
+   los equipos que falten con plantilla de 25 jugadores.
 3. Cada entrenador (o el admin) añade jugadores o pulsa **Generar plantilla**.
 4. El admin inicia la liga: se valida la inscripción y se genera el calendario.
-5. Antes de cada partido, el admin guarda la alineación de ambos equipos y pulsa
-   **Iniciar partido**.
+5. Antes de cada partido, el admin guarda o autocompleta la alineación de ambos
+   equipos y pulsa **Iniciar partido**.
 6. Durante el partido se añaden goles, asistencias y tarjetas; al finalizar se
    actualizan marcador, clasificación, Elo y sanciones.
 7. El admin finaliza la liga cuando todos los partidos estén cerrados.

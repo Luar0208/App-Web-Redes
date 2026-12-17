@@ -14,11 +14,12 @@ ver `CHANGELOG.md`.
 
 Aplicación web educativa hecha con **Flask** para gestionar **ligas de fútbol**.
 Incluye registro/login, un **admin global**, entrenadores por equipo y usuarios de
-solo lectura; plantillas con dorsales y límites, calendario doble vuelta, partidos
-con alineaciones, eventos, sanciones, clasificación, Elo y predicción local. Los
-datos se guardan en **MySQL de Alwaysdata**. La app se sirve bajo el prefijo de URL
-`/raul` mediante un middleware WSGI propio y se despliega automáticamente al hacer
-`git push` a la rama `develop`.
+solo lectura; equipos sin dueño, objetivo de equipos por liga con autocompletado de
+la liga, plantillas con dorsales y límites, calendario doble vuelta, partidos con
+alineaciones (también autocompletables), eventos, sanciones, clasificación, Elo y
+predicción local. Los datos se guardan en **MySQL de Alwaysdata**. La app se sirve
+bajo el prefijo de URL `/raul` mediante un middleware WSGI propio y se despliega
+automáticamente al hacer `git push` a la rama `develop`.
 
 ## Plan acordado (2026-12-17) — implementado
 
@@ -33,6 +34,16 @@ como referencia de las decisiones y reglas acordadas.
 - Sin Cloudflare, sin APIs externas de IA y sin snapshots de predicciones.
 - Un único **admin global**.
 - **Entrenador**: `teams.user_id`; solo gestiona jugadores de su equipo.
+- **Equipo sin dueño**: `teams.user_id NULL`; conserva plantilla, historial, Elo y
+  partidos, y solo lo gestiona un admin. Al eliminar un entrenador sus equipos pasan
+  a estar sin dueño (`ON DELETE SET NULL`).
+- **Objetivo de equipos**: `leagues.team_target` opcional (2–64), editable solo en
+  borrador. El botón **Completar liga** crea los equipos que faltan como `Equipo N`
+  sin dueño, con plantilla generada de 23 campo + 2 porteros.
+- **Autocompletado de alineaciones**: botón por equipo que guarda directamente una
+  alineación válida; con 11+ prioriza un portero real y los 10 jugadores de campo de
+  mayor Elo; con 7–10 alinea a todos; capitán = alineado de mayor Elo. Si ya existía
+  alineación, se sustituye tras confirmación.
 - **Usuario normal**: solo lectura.
 - **Capitán del partido**: marca visual, sin permisos.
 - Solo el admin escribe resultados, elige alineaciones/capitán y edita estadísticas.
@@ -47,6 +58,8 @@ como referencia de las decisiones y reglas acordadas.
   vuelve si el admin reinicia la liga.
 - Altas/bajas permitidas con la liga iniciada. Quitar jugador = `team_id NULL`,
   `active=0`, `left_at`; se conserva historial, estadísticas y Elo; el dorsal queda libre.
+- El entrenador es opcional. Los equipos creados por **Completar liga** reciben 25
+  jugadores (23 campo + 2 porteros) y quedan inscritos.
 
 ### Reglas de partido
 
@@ -58,6 +71,9 @@ como referencia de las decisiones y reglas acordadas.
   asistencias y tarjetas anteriores sí cuentan para estadísticas/sanciones; sin Elo.
 - Sin porteros: un jugador de campo puede ser portero designado; no suma
   estadísticas de portero a su perfil.
+- Autocompletar alineación: guarda una alineación válida; con 11+ elige portero real
+  de mayor Elo y 10 campo de mayor Elo (completa con otros porteros si faltan campo);
+  sin porteros reales designa al de mayor Elo; capitán = alineado de mayor Elo.
 - Calendario doble vuelta aleatorio; si el número de participantes es impar, uno
   descansa por jornada.
 
@@ -82,8 +98,10 @@ como referencia de las decisiones y reglas acordadas.
 ### Modelo de datos objetivo
 
 - `users`: añadir `role` (`user`/`admin`).
-- `leagues`: añadir `status` (`draft`/`active`/`finished`), `started_at`, `finished_at`.
-- `teams`: `user_id` = entrenador; añadir `elo`, `enrolled`.
+- `leagues`: añadir `status` (`draft`/`active`/`finished`), `team_target` opcional,
+  `started_at`, `finished_at`.
+- `teams`: `user_id` = entrenador opcional (`NULL` = sin dueño); añadir `elo`,
+  `enrolled`; FK a `users` con `ON DELETE SET NULL`.
 - `players`: `team_id` nullable; añadir `elo`, `is_goalkeeper`, `active`, `left_at`.
 - `matches`: nueva; `league_id`, `round_number`, `match_order`, `home_team_id`,
   `away_team_id`, `home_goals`, `away_goals`, `status`, `award_reason`,
@@ -96,9 +114,10 @@ como referencia de las decisiones y reglas acordadas.
 
 ### Rutas/permisos previstos
 
-- Admin: CRUD total, crear ligas/equipos, asignar entrenador, iniciar/reiniciar/
-  finalizar liga, iniciar partidos, alineaciones/capitán, resultados/eventos,
-  estadísticas, sanciones.
+- Admin: CRUD total, crear ligas/equipos, asignar entrenador u omitirlo, fijar
+  objetivo y completar la liga, iniciar/reiniciar/finalizar liga, iniciar partidos,
+  alineaciones/capitán, autocompletar alineaciones, resultados/eventos, estadísticas
+  y sanciones.
 - Entrenador: ver su equipo y añadir/quitar/modificar jugadores.
 - Usuario: solo lectura.
 - Primer admin: `flask --app manage create-admin` (interactivo, sin contraseña por defecto).
@@ -106,7 +125,8 @@ como referencia de las decisiones y reglas acordadas.
 ### Migración y seguridad
 
 - Sin Alembic: migración idempotente con `information_schema`; copia de seguridad
-  previa; nuevas columnas/tablas; FKs de `users` con `ON DELETE CASCADE`.
+  previa; nuevas columnas/tablas; `fk_league_user` en cascada y `fk_team_user` con
+  `ON DELETE SET NULL` para conservar equipos sin dueño.
 - CSRF en POST, permisos en servidor, borrados con POST y confirmación.
 - El admin no puede eliminarse ni dejar la app sin admin.
 
@@ -127,11 +147,11 @@ como referencia de las decisiones y reglas acordadas.
 - Equipos excluidos sin partidos.
 - Generador con dorsales únicos y 1–3 porteros.
 - Historial tras quitar jugador.
-- Alineaciones de 11, 7–10 y menos de 7.
+- Alineaciones de 11, 7–10 y menos de 7; autocompletado por Elo y portero real.
 - 3-0 al inicio y durante el partido.
 - Sanciones: 5 amarillas, doble amarilla, roja y roja + 5.ª amarilla.
 - Recálculo de Elo y predicción sin `awarded`.
-- Permisos admin/entrenador/usuario y cascadas.
+- Permisos admin/entrenador/usuario, equipos sin dueño y nombres `Equipo N`.
 
 ## Stack
 
@@ -183,22 +203,30 @@ App-Web-Redes/
 
 - Registro e inicio de sesión con sesión firmada y CSRF en todos los POST.
 - Roles: **admin global**, **entrenador** (`teams.user_id`) y usuario de solo lectura.
-- Admin: CRUD de ligas, equipos, jugadores, usuarios y roles; asignar entrenador;
-  iniciar/reiniciar/finalizar liga; gestionar alineaciones, capitanes, eventos y
+  Un equipo sin dueño (`user_id NULL`) solo lo gestiona un admin.
+- Admin: CRUD de ligas, equipos, jugadores, usuarios y roles; asignar entrenador u
+  omitirlo; fijar objetivo de equipos y usar **Completar liga**; iniciar/reiniciar/
+  finalizar liga; gestionar alineaciones, autocompletado, capitanes, eventos y
   sanciones.
 - Entrenador: ve su equipo y añade/modifica/quita jugadores de su plantilla.
+- Equipos: entrenador opcional; sin dueño conservan plantilla, historial, Elo y
+  partidos; al eliminar un usuario sus equipos pasan a estar sin dueño.
 - Plantilla: máximo 25 jugadores y 3 porteros; dorsales de portero 1/13/25 y de
   campo 2–25, únicos por equipo; generador para completar 23 campo + 2 porteros.
-- Ligas: borrador (`draft`), activa (`active`) y finalizada (`finished`). Al iniciar
-  se exige mínimo 13 activos y 1–3 porteros por equipo; los incompletos quedan
-  excluidos sin borrarse y sin partidos.
+- Ligas: borrador (`draft`), activa (`active`) y finalizada (`finished`). Objetivo
+  opcional de equipos (2–64) editable en borrador; **Completar liga** crea los que
+  faltan como `Equipo N` sin dueño con 25 jugadores (23 campo + 2 porteros). Al
+  iniciar se exige mínimo 13 activos y 1–3 porteros por equipo; los incompletos
+  quedan excluidos sin borrarse y sin partidos.
 - Calendario doble vuelta aleatorio con método del círculo; descanso si hay número
   impar de equipos.
 - Partidos: mínimo 7 disponibles; 11 exactos (10 campo + 1 portero) si hay 11+;
   todos si hay 7–10; 3-0 administrativo por incomparecencia o por bajar de 7 durante
   el partido.
 - Alineaciones: portero designado (puede ser de campo si no hay porteros) y capitán
-  visual; los sancionados no pueden alinearse.
+  visual; los sancionados no pueden alinearse. **Autocompletar y guardar** elige
+  portero real y 10 campo de mayor Elo con 11+ (o todos con 7–10), capitán de mayor
+  Elo, y sustituye la alineación previa tras confirmación.
 - Eventos: goles, asistencias, amarillas y rojas directas; doble amarilla implica
   expulsión; borrado de eventos con recálculo.
 - Sanciones acumulativas: 5 amarillas, doble amarilla, roja directa y roja + 5.ª
@@ -212,9 +240,10 @@ App-Web-Redes/
 ## Modelo de datos (MySQL)
 
 - `users(id, username UNIQUE, password_hash, role, created_at)`
-- `leagues(id, name, created_by → users.id, status, started_at, finished_at, created_at)`
-- `teams(id, league_id → leagues.id, user_id → users.id, name, elo, enrolled, created_at)`
-  - `UNIQUE(league_id, name)` y `UNIQUE(league_id, user_id)`.
+- `leagues(id, name, created_by → users.id, status, team_target NULL, started_at, finished_at, created_at)`
+- `teams(id, league_id → leagues.id, user_id → users.id NULL, name, elo, enrolled, created_at)`
+  - `UNIQUE(league_id, name)` y `UNIQUE(league_id, user_id)`; varios `NULL` permitidos.
+  - `user_id` con `ON DELETE SET NULL`: al borrar un entrenador el equipo queda sin dueño.
 - `players(id, team_id → teams.id NULL, name, number, elo, is_goalkeeper, active, left_at, created_at)`
   - `UNIQUE(team_id, number)`; `team_id` con `ON DELETE SET NULL`.
 - `matches(id, league_id, round_number, match_order, home_team_id, away_team_id, home_goals, away_goals, status, award_reason, started_at, played_at, created_at)`
@@ -223,8 +252,8 @@ App-Web-Redes/
   - `UNIQUE(match_id, player_id)`.
 - `match_events(id, match_id, team_id, player_id, assist_player_id, type, red_reason, minute, created_at)`
   - `type`: `goal`/`yellow_card`/`red_card`; `red_reason`: `direct`/`second_yellow`.
-- FKs de `users` con `ON DELETE CASCADE`; borrado de liga/partido en cascada hacia
-  alineaciones y eventos.
+- `fk_league_user` con `ON DELETE CASCADE`; `fk_team_user` con `ON DELETE SET NULL`;
+  borrado de liga/partido en cascada hacia alineaciones y eventos.
 - `init_db()` crea tablas con `CREATE TABLE IF NOT EXISTS` y aplica migraciones
   idempotentes con `information_schema` (columnas y FKs); se ejecuta al importar la
   app y en `flask --app manage init-db`.
@@ -239,15 +268,16 @@ App-Web-Redes/
 | GET | `/logout` | Cierre de sesión |
 | GET | `/panel` | Mis equipos |
 | GET | `/ligas` | Listado de ligas |
-| GET/POST | `/ligas/nueva` | Crear liga (admin) |
+| GET/POST | `/ligas/nueva` | Crear liga con objetivo opcional (admin) |
 | GET | `/ligas/<id>` | Detalle, clasificación y calendario |
-| GET/POST | `/ligas/<id>/editar` | Editar liga (admin) |
+| GET/POST | `/ligas/<id>/editar` | Editar liga y objetivo en borrador (admin) |
+| POST | `/ligas/<id>/completar` | Crear equipos faltantes hasta el objetivo (admin) |
 | POST | `/ligas/<id>/eliminar` | Eliminar liga (admin) |
 | POST | `/ligas/<id>/iniciar` | Iniciar liga y generar calendario (admin) |
 | POST | `/ligas/<id>/reiniciar` | Reiniciar liga (admin) |
 | POST | `/ligas/<id>/finalizar` | Finalizar liga (admin) |
 | GET | `/ligas/<id>/sanciones` | Tabla de sanciones |
-| GET/POST | `/ligas/<id>/equipo/nuevo` | Crear equipo y asignar entrenador (admin) |
+| GET/POST | `/ligas/<id>/equipo/nuevo` | Crear equipo con entrenador opcional (admin) |
 | GET | `/equipos/<id>` | Detalle del equipo y plantilla |
 | POST | `/equipos/<id>/jugadores` | Añadir jugador (admin/entrenador) |
 | POST | `/equipos/<id>/jugadores/generar` | Generar plantilla (admin/entrenador) |
@@ -261,7 +291,7 @@ App-Web-Redes/
 | POST | `/admin/usuarios/<id>/rol` | Cambiar rol (admin; no el propio) |
 | POST | `/admin/usuarios/<id>/eliminar` | Eliminar usuario (admin; no el propio) |
 | GET | `/partidos/<id>` | Detalle, alineaciones, eventos y predicción |
-| GET/POST | `/partidos/<id>/equipo/<tid>/alineacion` | Guardar alineación (admin) |
+| GET/POST | `/partidos/<id>/equipo/<tid>/alineacion` | Guardar o autocompletar alineación (admin) |
 | POST | `/partidos/<id>/iniciar` | Iniciar partido (admin) |
 | POST | `/partidos/<id>/finalizar` | Finalizar partido (admin) |
 | POST | `/partidos/<id>/eventos` | Añadir evento (admin) |
@@ -282,12 +312,20 @@ Con el prefijo activo, todas cuelgan de `/raul` (p. ej. `/raul/ligas`).
   `app.config["CSRF_ENABLED"] = False`.
 - **Autenticación**: `login_required` redirige a `/login` si no hay sesión;
   `admin_required` exige `g.user.role == "admin"`; `_require_team_manager` permite
-  admin o entrenador del equipo (`team.user_id`) y devuelve 403 al resto.
+  admin o entrenador del equipo (`team.user_id`) y devuelve 403 al resto, incluidos
+  los equipos sin dueño para usuarios que no son admin.
 - **`get_db()` / `init_db()`** (`db.py`): PyMySQL con `DictCursor`; `init_db()`
   devuelve `True/False`, no aborta la importación si falla (imprime el error) y
   aplica migraciones idempotentes para columnas/FKs.
-- **`football.py`**: lógica pura sin BD para calendario, validación de alineaciones,
-  generador de plantilla, sanciones, Elo, clasificación y predicción.
+- **`football.py`**: lógica pura sin BD para calendario, validación y
+  autocompletado de alineaciones, generación de nombres de equipo y plantilla,
+  sanciones, Elo, clasificación y predicción.
+- **Equipos y objetivo**: `_team_or_404` y `_fetch_league_teams` usan `LEFT JOIN
+  users`; `team_target` se valida entre 2 y 64 y solo se edita en borrador. La ruta
+  `league_complete` bloquea la liga con `FOR UPDATE`, calcula los equipos faltantes,
+  genera nombres `Equipo N` y crea cada plantilla de 25 jugadores en transacción.
+- **Alineaciones**: `auto_lineup` prioriza portero real y Elo; la acción `auto` de
+  `match_lineup` valida con `lineup_validation` y reutiliza el guardado normal.
 - **Partidos**: los goles se derivan de `match_events`; `match_finish` y los cambios
   de eventos recalculan marcador/Elo. Una baja de 7 en el campo adjudica 3-0
   (`awarded/under_min`) conservando eventos y estadísticas; si se revierte el evento
@@ -562,6 +600,12 @@ Problemas frecuentes:
   `manage.py create-admin`. Detalle completo en “Plan acordado (2026-12-17)”.
   Desplegado en Alwaysdata el 2026-12-17 (commit `c998c93`) con copia previa de la
   BD y migración verificada; pendiente renovar el `API_TOKEN` del hook.
+- **2026-12-17 — Equipos sin dueño, objetivo y autocompletado:** se añaden equipos
+  con entrenador opcional que sobreviven al borrado del usuario (`ON DELETE SET
+  NULL`), objetivo de liga 2–64 con **Completar liga** (equipos `Equipo N` con 23
+  campo + 2 porteros) y autocompletado de alineaciones por Elo y portero real. La
+  eliminación de usuario ya no borra sus equipos. Implementado y verificado con 31
+  pruebas unitarias; pendiente de despliegue.
 - **2026-12-15 — Corrección de acceso a BD:** el sitio no tenía variables de
   entorno y `db.py` caía en valores por defecto de otra cuenta (`mysql-raul`,
   usuario `raul`), provocando `Access denied` al registrar. Solución: `~/raul/.env`
@@ -592,11 +636,20 @@ Problemas frecuentes:
 - **Jugadores (implementado):** `is_goalkeeper`, dorsales 1/13/25 para porteros y
   2–25 para campo, máximo 25 jugadores y 3 porteros, altas/bajas con historial y
   generador de plantilla (`generate_missing_players`).
+- **Equipos sin dueño y objetivo (implementado):** entrenador opcional; borrar un
+  usuario deja sus equipos con `user_id NULL`; objetivo de liga editable en borrador
+  con creación automática de equipos y plantillas.
+- **Autocompletado (implementado):** portero real y jugadores de mayor Elo, capitán
+  de mayor Elo, respetando las reglas de 11/7–10 y las sanciones.
 
 ## Historial de cambios
 
 Resumen; el detalle está en `CHANGELOG.md`.
 
+- **2026-12-17:** equipos sin dueño, objetivo de equipos 2–64 con **Completar liga**
+  (plantillas 23 campo + 2 porteros) y autocompletado de alineaciones por Elo/portero
+  real; `teams.user_id` nullable con `ON DELETE SET NULL`; 31 pruebas en verde.
+  Pendiente de despliegue.
 - **2026-12-17:** plan funcional cerrado e **implementado y desplegado** (commit
   `c998c93`): admin global, entrenadores, plantillas de 25, generador, calendario
   doble vuelta, partidos, alineaciones, eventos, sanciones, Elo, predicción local,
@@ -616,14 +669,17 @@ Resumen; el detalle está en `CHANGELOG.md`.
 ## Pendientes / roadmap
 
 Implementación desplegada en Alwaysdata (commit `c998c93`) con copia previa de la BD
-y migración verificada; 21 pruebas unitarias en verde. Próximos pasos:
+y migración verificada; la ampliación actual está implementada localmente y con 31
+pruebas unitarias en verde, pendiente de desplegar. Próximos pasos:
 
 1. Renovar `API_TOKEN` en `~/.deploy.env` para que el hook reinicie sin HTTP 401.
 2. Crear/promocionar el primer admin con `flask --app manage create-admin`
    (actualmente hay 4 usuarios `user` y ningún admin).
-3. Prueba manual con BD real: liga con 2+ equipos de 13+ jugadores, calendario,
-   alineaciones, eventos, sanción, Elo y predicción.
-4. Opcional: adaptación/documentación para PythonAnywhere y `DEFENSA.md`.
+3. Desplegar la ampliación con copia previa de la BD y verificar `team_target`,
+   `teams.user_id` nullable y `fk_team_user` con `SET NULL`.
+4. Prueba manual con BD real: liga con 2+ equipos, **Completar liga**, calendario,
+   alineaciones manuales y autocompletadas, eventos, sanción, Elo y predicción.
+5. Opcional: adaptación/documentación para PythonAnywhere y `DEFENSA.md`.
 
 Pendiente de decisión: ninguna; el plan está cerrado.
 
@@ -632,8 +688,9 @@ Pendiente de decisión: ninguna; el plan está cerrado.
 - **Autenticación:** registro + login con sesión firmada (`SECRET_KEY`); contraseñas
   con hash de Werkzeug.
 - **Autorización:** admin global (`users.role = 'admin'`), entrenador
-  (`teams.user_id`) para su plantilla y usuarios de solo lectura; permisos
-  comprobados en servidor con `admin_required` y `_require_team_manager`.
+  (`teams.user_id`) para su plantilla y usuarios de solo lectura; los equipos sin
+  dueño solo los gestiona un admin. Permisos comprobados en servidor con
+  `admin_required` y `_require_team_manager`.
 - **CSRF:** token en sesión y campo oculto en todos los formularios POST; POST sin
   token o con token inválido devuelve 400.
 - **Borrados:** siempre por POST con confirmación en el navegador; el admin no puede

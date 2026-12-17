@@ -89,6 +89,7 @@ def init_db():
             name VARCHAR(100) NOT NULL,
             created_by INT NOT NULL,
             status ENUM('draft', 'active', 'finished') NOT NULL DEFAULT 'draft',
+            team_target SMALLINT UNSIGNED NULL,
             started_at DATETIME NULL,
             finished_at DATETIME NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -99,7 +100,7 @@ def init_db():
         CREATE TABLE IF NOT EXISTS teams (
             id INT AUTO_INCREMENT PRIMARY KEY,
             league_id INT NOT NULL,
-            user_id INT NOT NULL,
+            user_id INT NULL,
             name VARCHAR(100) NOT NULL,
             elo DECIMAL(8, 2) NOT NULL DEFAULT 1500.00,
             enrolled TINYINT(1) NOT NULL DEFAULT 1,
@@ -108,7 +109,7 @@ def init_db():
             UNIQUE KEY uq_team_league_user (league_id, user_id),
             KEY idx_team_league_enrolled (league_id, enrolled),
             CONSTRAINT fk_team_league FOREIGN KEY (league_id) REFERENCES leagues(id) ON DELETE CASCADE,
-            CONSTRAINT fk_team_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            CONSTRAINT fk_team_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """,
         """
@@ -195,6 +196,7 @@ def init_db():
 
             _ensure_column(cur, "users", "role", "ENUM('user', 'admin') NOT NULL DEFAULT 'user'")
             _ensure_column(cur, "leagues", "status", "ENUM('draft', 'active', 'finished') NOT NULL DEFAULT 'draft'")
+            _ensure_column(cur, "leagues", "team_target", "SMALLINT UNSIGNED NULL")
             _ensure_column(cur, "leagues", "started_at", "DATETIME NULL")
             _ensure_column(cur, "leagues", "finished_at", "DATETIME NULL")
             _ensure_column(cur, "teams", "elo", "DECIMAL(8, 2) NOT NULL DEFAULT 1500.00")
@@ -219,6 +221,21 @@ def init_db():
                     cur.execute("ALTER TABLE players DROP FOREIGN KEY fk_player_team")
                 cur.execute("ALTER TABLE players MODIFY COLUMN team_id INT NULL")
 
+            cur.execute(
+                """
+                SELECT IS_NULLABLE AS is_nullable
+                FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'teams'
+                  AND COLUMN_NAME = 'user_id'
+                """
+            )
+            row = cur.fetchone()
+            if row and row["is_nullable"] == "NO":
+                if _fk_delete_rule(cur, "teams", "fk_team_user") is not None:
+                    cur.execute("ALTER TABLE teams DROP FOREIGN KEY fk_team_user")
+                cur.execute("ALTER TABLE teams MODIFY COLUMN user_id INT NULL")
+
             _ensure_fk(
                 cur,
                 "leagues",
@@ -230,8 +247,8 @@ def init_db():
                 cur,
                 "teams",
                 "fk_team_user",
-                "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
-                "CASCADE",
+                "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL",
+                "SET NULL",
             )
             _ensure_fk(
                 cur,

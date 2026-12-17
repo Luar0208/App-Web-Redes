@@ -39,6 +39,19 @@ def finished_match(match_id, round_number, home=1, away=2, home_goals=None, away
     }
 
 
+def make_ranked_players(count, goalkeeper_ids=(), elo_by_id=None):
+    elo_by_id = elo_by_id or {}
+    return [
+        {
+            "id": i,
+            "is_goalkeeper": 1 if i in goalkeeper_ids else 0,
+            "number": i,
+            "elo": elo_by_id.get(i, 1500),
+        }
+        for i in range(1, count + 1)
+    ]
+
+
 class ScheduleTests(unittest.TestCase):
     def test_double_round_robin_even_and_odd(self):
         for team_count in (2, 3, 4, 5, 6, 7):
@@ -130,6 +143,103 @@ class LineupTests(unittest.TestCase):
             players, list(range(1, 11)), 1, None
         )
         self.assertFalse(ok)
+
+
+class AutoLineupTests(unittest.TestCase):
+    def assert_valid(self, available, result):
+        ok, error = football.lineup_validation(
+            available,
+            result["selected_ids"],
+            result["goalkeeper_id"],
+            result["captain_id"],
+        )
+        self.assertTrue(ok, error)
+
+    def test_less_than_seven_returns_none(self):
+        players = make_ranked_players(6, goalkeeper_ids={1})
+        self.assertIsNone(football.auto_lineup(players))
+
+    def test_seven_to_ten_selects_all_with_real_goalkeeper(self):
+        players = make_ranked_players(
+            9, goalkeeper_ids={1}, elo_by_id={1: 1200, 2: 1800, 3: 1700}
+        )
+        result = football.auto_lineup(players)
+        self.assertEqual(sorted(result["selected_ids"]), list(range(1, 10)))
+        self.assertEqual(result["goalkeeper_id"], 1)
+        self.assertEqual(result["captain_id"], 2)
+        self.assert_valid(players, result)
+
+    def test_seven_to_ten_without_goalkeeper_designates_field_player(self):
+        players = make_ranked_players(8, elo_by_id={8: 2000})
+        result = football.auto_lineup(players)
+        self.assertEqual(sorted(result["selected_ids"]), list(range(1, 9)))
+        self.assertEqual(result["goalkeeper_id"], 8)
+        self.assertEqual(result["captain_id"], 8)
+        self.assert_valid(players, result)
+
+    def test_eleven_plus_prioritizes_real_goalkeeper_and_top_field_elo(self):
+        elo = {1: 1500}
+        for player_id in range(2, 15):
+            elo[player_id] = 1400 + player_id * 10
+        players = make_ranked_players(14, goalkeeper_ids={1}, elo_by_id=elo)
+        result = football.auto_lineup(players)
+        expected = {1} | set(range(5, 15))
+        self.assertEqual(len(result["selected_ids"]), 11)
+        self.assertEqual(set(result["selected_ids"]), expected)
+        self.assertEqual(result["goalkeeper_id"], 1)
+        self.assertEqual(result["captain_id"], 14)
+        self.assert_valid(players, result)
+
+    def test_eleven_plus_without_goalkeeper_selects_top_eleven(self):
+        elo = {player_id: 1400 + player_id * 10 for player_id in range(1, 13)}
+        players = make_ranked_players(12, elo_by_id=elo)
+        result = football.auto_lineup(players)
+        self.assertEqual(len(result["selected_ids"]), 11)
+        self.assertEqual(set(result["selected_ids"]), set(range(2, 13)))
+        self.assertEqual(result["goalkeeper_id"], 12)
+        self.assertEqual(result["captain_id"], 12)
+        self.assert_valid(players, result)
+
+    def test_extra_goalkeepers_fill_slots_if_field_players_are_short(self):
+        elo = {1: 1800, 2: 1400, 3: 1300}
+        for player_id in range(4, 13):
+            elo[player_id] = 1500 + player_id
+        players = make_ranked_players(
+            12, goalkeeper_ids={1, 2, 3}, elo_by_id=elo
+        )
+        result = football.auto_lineup(players)
+        self.assertEqual(len(result["selected_ids"]), 11)
+        self.assertEqual(set(result["selected_ids"]), {1, 2} | set(range(4, 13)))
+        self.assertEqual(result["goalkeeper_id"], 1)
+        self.assertEqual(result["captain_id"], 1)
+        self.assert_valid(players, result)
+
+    def test_elo_ties_break_by_lowest_number(self):
+        players = make_ranked_players(12)
+        result = football.auto_lineup(players)
+        self.assertEqual(set(result["selected_ids"]), set(range(1, 12)))
+        self.assertEqual(result["goalkeeper_id"], 1)
+        self.assertEqual(result["captain_id"], 1)
+        self.assert_valid(players, result)
+
+
+class TeamNameTests(unittest.TestCase):
+    def test_generates_sequential_names(self):
+        self.assertEqual(
+            football.generate_team_names([], 3),
+            ["Equipo 1", "Equipo 2", "Equipo 3"],
+        )
+
+    def test_skips_existing_names_case_and_space_insensitively(self):
+        existing = ["Equipo 1", " equipo 3 ", "OTRO"]
+        self.assertEqual(
+            football.generate_team_names(existing, 3),
+            ["Equipo 2", "Equipo 4", "Equipo 5"],
+        )
+
+    def test_zero_or_negative_count_generates_nothing(self):
+        self.assertEqual(football.generate_team_names(["Equipo 1"], 0), [])
+        self.assertEqual(football.generate_team_names(["Equipo 1"], -2), [])
 
 
 class GeneratorTests(unittest.TestCase):

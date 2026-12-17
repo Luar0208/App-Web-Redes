@@ -5,6 +5,24 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- Equipos sin dueño (`teams.user_id NULL`), gestionables solo por admin y con
+  plantilla, historial, Elo y partidos conservados.
+- Objetivo opcional de equipos por liga (2–64), botón **Completar liga** y creación
+  automática de los equipos faltantes como `Equipo N` con 23 jugadores de campo y
+  2 porteros.
+- Autocompletado de alineaciones en cada partido, con portero real de mayor Elo,
+  jugadores de campo por Elo, capitán y guardado directo previa confirmación.
+- Pruebas de autocompletado y de generación de nombres de equipo sin colisiones.
+
+### Changed
+- `teams.user_id` pasa a nullable y `fk_team_user` a `ON DELETE SET NULL`; eliminar
+  un usuario deja sus equipos sin dueño en vez de borrarlos.
+- El entrenador es opcional al crear o editar equipos.
+- El objetivo de equipos solo se edita en borrador y no puede quedar por debajo de
+  los equipos existentes.
+- `README.md`, `context.md` y pruebas actualizados.
+
 ### Planned
 - Desplegar en Alwaysdata con copia de seguridad previa y probar con la BD real.
 - Opcional: guía de despliegue en PythonAnywhere y `DEFENSA.md`.

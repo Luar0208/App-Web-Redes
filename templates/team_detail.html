@@ -7,7 +7,7 @@
 <p class="muted">
     Liga:
     <a href="{{ url_for('league_detail', league_id=team.league_id) }}">{{ team.league_name }}</a>
-    · Entrenador: {{ team.username }}
+    · Entrenador: {{ team.username if team.username else 'Sin dueño' }}
     · Elo: {{ team.elo }}
     {% if not team.enrolled %} · <span class="badge badge-excluded">excluido</span>{% endif %}
 </p>

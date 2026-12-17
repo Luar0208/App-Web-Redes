@@ -12,11 +12,13 @@ from db import get_db, init_db
 from football import (
     FIELD_NUMBERS,
     GOALKEEPER_NUMBERS,
+    auto_lineup,
     calculate_elo,
     compute_discipline,
     compute_standings,
     generate_double_round_robin,
     generate_missing_players,
+    generate_team_names,
     lineup_validation,
     match_sort_key,
     poisson_prediction,
@@ -140,7 +142,7 @@ def _team_or_404(cur, team_id):
                u.username
         FROM teams t
         JOIN leagues l ON l.id = t.league_id
-        JOIN users u ON u.id = t.user_id
+        LEFT JOIN users u ON u.id = t.user_id
         WHERE t.id = %s
         """,
         (team_id,),
@@ -178,7 +180,7 @@ def _fetch_league_teams(cur, league_id):
         SELECT t.id, t.name, t.user_id, t.elo, t.enrolled, t.created_at,
                u.username
         FROM teams t
-        JOIN users u ON u.id = t.user_id
+        LEFT JOIN users u ON u.id = t.user_id
         WHERE t.league_id = %s
         ORDER BY t.name
         """,
@@ -542,7 +544,11 @@ def _can_manage_team(team):
     user = g.get("user")
     if not user:
         return False
-    return user["role"] == "admin" or int(user["id"]) == int(team["user_id"])
+    if user["role"] == "admin":
+        return True
+    if team["user_id"] is None:
+        return False
+    return int(user["id"]) == int(team["user_id"])
 
 
 def _require_team_manager(team):
@@ -555,6 +561,18 @@ def _parse_int(value, field_name):
     if not raw or not raw.isdigit():
         return None, f"{field_name} debe ser un número entero."
     return int(raw), None
+
+
+def _parse_team_target(value):
+    raw = (value or "").strip()
+    if not raw:
+        return None, None
+    target, error = _parse_int(raw, "El objetivo de equipos")
+    if error:
+        return None, error
+    if not 2 <= target <= 64:
+        return None, "El objetivo de equipos debe estar entre 2 y 64."
+    return target, None
 
 
 def _fetch_player_stats(conn, player_id):
@@ -838,7 +856,7 @@ def leagues():
         with conn.cursor() as cur:
             cur.execute(
                 """
-                SELECT l.id, l.name, l.status, l.created_at, l.started_at,
+                SELECT l.id, l.name, l.status, l.team_target, l.created_at, l.started_at,
                        (SELECT COUNT(*) FROM teams t WHERE t.league_id = l.id) AS team_count,
                        (SELECT COUNT(*) FROM teams t WHERE t.league_id = l.id AND t.enrolled = 1) AS enrolled_count
                 FROM leagues l
@@ -862,14 +880,21 @@ def league_new():
         if len(name) > 100:
             flash("El nombre es demasiado largo (máximo 100 caracteres).", "error")
             return redirect(url_for("league_new"))
+        team_target, error = _parse_team_target(request.form.get("team_target", ""))
+        if error:
+            flash(error, "error")
+            return redirect(url_for("league_new"))
 
         conn = None
         try:
             conn = get_db()
             with conn.cursor() as cur:
                 cur.execute(
-                    "INSERT INTO leagues (name, created_by, status) VALUES (%s, %s, 'draft')",
-                    (name, g.user["id"]),
+                    """
+                    INSERT INTO leagues (name, created_by, status, team_target)
+                    VALUES (%s, %s, 'draft', %s)
+                    """,
+                    (name, g.user["id"], team_target),
                 )
                 league_id = cur.lastrowid
             conn.commit()
@@ -901,10 +926,17 @@ def league_detail(league_id):
 
     rounds = _league_calendar_rounds(teams, matches)
     standings = compute_standings(teams, matches)
+    target = league.get("team_target")
+    missing_teams = max(0, int(target) - len(teams)) if target is not None else 0
     my_team = None
     if g.get("user"):
         my_team = next(
-            (team for team in teams if int(team["user_id"]) == int(g.user["id"])),
+            (
+                team
+                for team in teams
+                if team["user_id"] is not None
+                and int(team["user_id"]) == int(g.user["id"])
+            ),
             None,
         )
     return render_template(
@@ -913,6 +945,7 @@ def league_detail(league_id):
         teams=teams,
         rounds=rounds,
         standings=standings,
+        missing_teams=missing_teams,
         my_team=my_team,
     )
 
@@ -932,7 +965,34 @@ def league_edit(league_id):
                 if len(name) > 100:
                     flash("El nombre es demasiado largo (máximo 100 caracteres).", "error")
                     return redirect(url_for("league_edit", league_id=league_id))
-                cur.execute("UPDATE leagues SET name = %s WHERE id = %s", (name, league_id))
+                if league["status"] == "draft":
+                    team_target, error = _parse_team_target(
+                        request.form.get("team_target", "")
+                    )
+                    if error:
+                        flash(error, "error")
+                        return redirect(url_for("league_edit", league_id=league_id))
+                    if team_target is not None:
+                        cur.execute(
+                            "SELECT COUNT(*) AS total FROM teams WHERE league_id = %s",
+                            (league_id,),
+                        )
+                        team_count = int(cur.fetchone()["total"])
+                        if team_target < team_count:
+                            flash(
+                                f"El objetivo no puede ser menor que los {team_count} equipos actuales.",
+                                "error",
+                            )
+                            return redirect(url_for("league_edit", league_id=league_id))
+                    cur.execute(
+                        "UPDATE leagues SET name = %s, team_target = %s WHERE id = %s",
+                        (name, team_target, league_id),
+                    )
+                else:
+                    cur.execute(
+                        "UPDATE leagues SET name = %s WHERE id = %s",
+                        (name, league_id),
+                    )
                 conn.commit()
                 flash("Liga actualizada.", "success")
                 return redirect(url_for("league_detail", league_id=league_id))
@@ -973,6 +1033,84 @@ def league_delete(league_id):
 
     flash("Liga eliminada.", "success")
     return redirect(url_for("leagues"))
+
+
+@app.post("/ligas/<int:league_id>/completar")
+@admin_required
+def league_complete(league_id):
+    conn = None
+    try:
+        conn = get_db()
+        with conn.cursor() as cur:
+            _league_or_404(cur, league_id)
+            cur.execute(
+                "SELECT status, team_target FROM leagues WHERE id = %s FOR UPDATE",
+                (league_id,),
+            )
+            league = cur.fetchone()
+            if league["status"] != "draft":
+                flash("Solo se puede completar una liga en borrador.", "error")
+                return redirect(url_for("league_detail", league_id=league_id))
+            target = league["team_target"]
+            if target is None:
+                flash(
+                    "Define primero un objetivo de equipos en la edición de la liga.",
+                    "error",
+                )
+                return redirect(url_for("league_detail", league_id=league_id))
+
+            cur.execute(
+                "SELECT name FROM teams WHERE league_id = %s ORDER BY id",
+                (league_id,),
+            )
+            existing_names = [row["name"] for row in cur.fetchall()]
+            missing = int(target) - len(existing_names)
+            if missing <= 0:
+                flash(
+                    f"La liga ya alcanzó el objetivo de {target} equipos.",
+                    "success",
+                )
+                return redirect(url_for("league_detail", league_id=league_id))
+
+            team_names = generate_team_names(existing_names, missing)
+            for team_name in team_names:
+                cur.execute(
+                    """
+                    INSERT INTO teams (league_id, user_id, name, elo, enrolled)
+                    VALUES (%s, NULL, %s, 1500, 1)
+                    """,
+                    (league_id, team_name),
+                )
+                team_id = cur.lastrowid
+                for player in generate_missing_players([]):
+                    cur.execute(
+                        """
+                        INSERT INTO players
+                            (team_id, name, number, is_goalkeeper, active, elo)
+                        VALUES (%s, %s, %s, %s, 1, 1500)
+                        """,
+                        (
+                            team_id,
+                            player["name"],
+                            player["number"],
+                            player["is_goalkeeper"],
+                        ),
+                    )
+        conn.commit()
+    except Exception:
+        if conn:
+            conn.rollback()
+        flash("No se pudo completar la liga.", "error")
+        return redirect(url_for("league_detail", league_id=league_id))
+    finally:
+        if conn:
+            conn.close()
+
+    flash(
+        f"Liga completada: {len(team_names)} equipo(s) sin dueño con plantilla de 25 jugadores.",
+        "success",
+    )
+    return redirect(url_for("league_detail", league_id=league_id))
 
 
 @app.post("/ligas/<int:league_id>/iniciar")
@@ -1244,6 +1382,21 @@ def team_new(league_id):
                 )
                 return redirect(url_for("league_detail", league_id=league_id))
 
+            target = league.get("team_target")
+            if target is not None:
+                cur.execute(
+                    "SELECT COUNT(*) AS total FROM teams WHERE league_id = %s",
+                    (league_id,),
+                )
+                team_count = int(cur.fetchone()["total"])
+                if team_count >= int(target):
+                    flash(
+                        f"La liga ya alcanzó el objetivo de {target} equipos. "
+                        "Amplía el objetivo para crear más.",
+                        "error",
+                    )
+                    return redirect(url_for("league_detail", league_id=league_id))
+
             cur.execute("SELECT id, username FROM users ORDER BY username")
             users = cur.fetchall()
 
@@ -1256,14 +1409,16 @@ def team_new(league_id):
                 if len(name) > 100:
                     flash("El nombre es demasiado largo (máximo 100 caracteres).", "error")
                     return redirect(url_for("team_new", league_id=league_id))
-                coach_id, error = _parse_int(coach_raw, "El entrenador")
-                if error:
-                    flash(error, "error")
-                    return redirect(url_for("team_new", league_id=league_id))
-                cur.execute("SELECT id FROM users WHERE id = %s", (coach_id,))
-                if not cur.fetchone():
-                    flash("El entrenador seleccionado no existe.", "error")
-                    return redirect(url_for("team_new", league_id=league_id))
+                coach_id = None
+                if coach_raw:
+                    coach_id, error = _parse_int(coach_raw, "El entrenador")
+                    if error:
+                        flash(error, "error")
+                        return redirect(url_for("team_new", league_id=league_id))
+                    cur.execute("SELECT id FROM users WHERE id = %s", (coach_id,))
+                    if not cur.fetchone():
+                        flash("El entrenador seleccionado no existe.", "error")
+                        return redirect(url_for("team_new", league_id=league_id))
                 try:
                     cur.execute(
                         """
@@ -1275,10 +1430,13 @@ def team_new(league_id):
                     team_id = cur.lastrowid
                 except pymysql.err.IntegrityError:
                     conn.rollback()
-                    flash(
-                        "Ese entrenador ya tiene un equipo en esta liga o el nombre está en uso.",
-                        "error",
-                    )
+                    if coach_id is None:
+                        message = "El nombre del equipo ya está en uso en esta liga."
+                    else:
+                        message = (
+                            "Ese entrenador ya tiene un equipo en esta liga o el nombre está en uso."
+                        )
+                    flash(message, "error")
                     return redirect(url_for("team_new", league_id=league_id))
                 conn.commit()
                 flash(f"Equipo '{name}' creado correctamente.", "success")
@@ -1312,14 +1470,16 @@ def team_edit(team_id):
                 if len(name) > 100:
                     flash("El nombre es demasiado largo (máximo 100 caracteres).", "error")
                     return redirect(url_for("team_edit", team_id=team_id))
-                coach_id, error = _parse_int(coach_raw, "El entrenador")
-                if error:
-                    flash(error, "error")
-                    return redirect(url_for("team_edit", team_id=team_id))
-                cur.execute("SELECT id FROM users WHERE id = %s", (coach_id,))
-                if not cur.fetchone():
-                    flash("El entrenador seleccionado no existe.", "error")
-                    return redirect(url_for("team_edit", team_id=team_id))
+                coach_id = None
+                if coach_raw:
+                    coach_id, error = _parse_int(coach_raw, "El entrenador")
+                    if error:
+                        flash(error, "error")
+                        return redirect(url_for("team_edit", team_id=team_id))
+                    cur.execute("SELECT id FROM users WHERE id = %s", (coach_id,))
+                    if not cur.fetchone():
+                        flash("El entrenador seleccionado no existe.", "error")
+                        return redirect(url_for("team_edit", team_id=team_id))
                 try:
                     cur.execute(
                         "UPDATE teams SET name = %s, user_id = %s WHERE id = %s",
@@ -1781,27 +1941,9 @@ def admin_user_delete(user_id):
                     flash("Debe quedar al menos un administrador.", "error")
                     return redirect(url_for("admin_users"))
 
-            cur.execute("SELECT id, name FROM teams WHERE user_id = %s", (user_id,))
-            target_teams = cur.fetchall()
-            for team in target_teams:
-                cur.execute(
-                    "SELECT COUNT(*) AS total FROM matches WHERE home_team_id = %s OR away_team_id = %s",
-                    (team["id"], team["id"]),
-                )
-                if int(cur.fetchone()["total"]) > 0:
-                    flash(
-                        f"No se puede eliminar: el usuario entrena el equipo '{team['name']}' con partidos. "
-                        "Reasigna el equipo o reinicia la liga.",
-                        "error",
-                    )
-                    return redirect(url_for("admin_users"))
-
-            for team in target_teams:
-                cur.execute(
-                    "UPDATE players SET team_id = NULL, active = 0, left_at = NOW() WHERE team_id = %s",
-                    (team["id"],),
-                )
-                cur.execute("DELETE FROM teams WHERE id = %s", (team["id"],))
+            cur.execute(
+                "UPDATE teams SET user_id = NULL WHERE user_id = %s", (user_id,)
+            )
             cur.execute(
                 "UPDATE leagues SET created_by = %s WHERE created_by = %s",
                 (g.user["id"], user_id),
@@ -1919,15 +2061,31 @@ def match_lineup(match_id, team_id):
                         "error",
                     )
                     return redirect(url_for("match_detail", match_id=match_id))
-                selected_raw = request.form.getlist("player_id")
-                selected = []
-                for raw in selected_raw:
-                    if raw.strip().isdigit():
-                        selected.append(int(raw))
-                gk_raw = request.form.get("goalkeeper_id", "").strip()
-                captain_raw = request.form.get("captain_id", "").strip()
-                goalkeeper_id = int(gk_raw) if gk_raw.isdigit() else None
-                captain_id = int(captain_raw) if captain_raw.isdigit() else None
+                is_auto = request.form.get("action") == "auto"
+                if is_auto:
+                    generated = auto_lineup(available)
+                    if not generated:
+                        flash("No se pudo autocompletar la alineación.", "error")
+                        return redirect(
+                            url_for(
+                                "match_lineup",
+                                match_id=match_id,
+                                team_id=team_id,
+                            )
+                        )
+                    selected = generated["selected_ids"]
+                    goalkeeper_id = generated["goalkeeper_id"]
+                    captain_id = generated["captain_id"]
+                else:
+                    selected_raw = request.form.getlist("player_id")
+                    selected = []
+                    for raw in selected_raw:
+                        if raw.strip().isdigit():
+                            selected.append(int(raw))
+                    gk_raw = request.form.get("goalkeeper_id", "").strip()
+                    captain_raw = request.form.get("captain_id", "").strip()
+                    goalkeeper_id = int(gk_raw) if gk_raw.isdigit() else None
+                    captain_id = int(captain_raw) if captain_raw.isdigit() else None
 
                 ok, error = lineup_validation(
                     available, selected, goalkeeper_id, captain_id
@@ -1975,7 +2133,10 @@ def match_lineup(match_id, team_id):
                         )
                     )
 
-                flash("Alineación guardada.", "success")
+                if is_auto:
+                    flash("Alineación autocompletada y guardada.", "success")
+                else:
+                    flash("Alineación guardada.", "success")
                 return redirect(url_for("match_detail", match_id=match_id))
 
             if lineup:

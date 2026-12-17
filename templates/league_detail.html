@@ -11,6 +11,16 @@
     {% if league.started_at %} · Inicio: {{ league.started_at }}{% endif %}
     {% if league.finished_at %} · Fin: {{ league.finished_at }}{% endif %}
 </p>
+{% if league.team_target %}
+<p class="muted">
+    Objetivo de equipos: {{ teams|length }}/{{ league.team_target }}
+    {% if league.status == 'draft' and missing_teams %} · faltan {{ missing_teams }}{% endif %}
+</p>
+{% elif is_admin and league.status == 'draft' %}
+<p class="hint">
+    Sin objetivo definido. Puedes fijarlo al editar la liga para usar “Completar liga”.
+</p>
+{% endif %}
 
 <div class="actions">
     {% if my_team %}
@@ -21,6 +31,14 @@
         <a class="button button-secondary" href="{{ url_for('league_edit', league_id=league.id) }}">Editar liga</a>
         {% if league.status == 'draft' %}
             <a class="button" href="{{ url_for('team_new', league_id=league.id) }}">Crear equipo</a>
+            {% if league.team_target and missing_teams > 0 %}
+            <form class="inline-form" action="{{ url_for('league_complete', league_id=league.id) }}" method="POST" onsubmit="return confirm('¿Crear {{ missing_teams }} equipo(s) sin dueño con plantilla de 25 jugadores?');">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                <button type="submit">Completar liga (faltan {{ missing_teams }})</button>
+            </form>
+            {% elif league.team_target %}
+            <span class="badge badge-active">objetivo completo: {{ teams|length }}/{{ league.team_target }}</span>
+            {% endif %}
             <form class="inline-form" action="{{ url_for('league_start', league_id=league.id) }}" method="POST" onsubmit="return confirm('¿Iniciar la liga y generar el calendario?');">
                 <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
                 <button type="submit">Iniciar liga</button>
@@ -61,7 +79,7 @@
             {% for team in teams %}
             <tr>
                 <td><a href="{{ url_for('team_detail', team_id=team.id) }}">{{ team.name }}</a></td>
-                <td>{{ team.username }}</td>
+                <td>{{ team.username if team.username else 'Sin dueño' }}</td>
                 <td>{{ team.elo }}</td>
                 <td>
                     {% if team.enrolled %}

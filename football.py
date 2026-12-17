@@ -159,6 +159,69 @@ def lineup_validation(available_players, selected_ids, goalkeeper_id, captain_id
     return True, None
 
 
+def auto_lineup(available_players):
+    """Genera una alineación válida priorizando Elo, portero real y capitán."""
+    available = list(available_players)
+    if len(available) < 7:
+        return None
+
+    def rank(player):
+        try:
+            elo = float(player.get("elo", 0) or 0)
+        except (TypeError, ValueError):
+            elo = 0.0
+        number = player.get("number")
+        number_key = int(number) if number is not None else 10**9
+        return (-elo, number_key, int(player["id"]))
+
+    ranked = sorted(available, key=rank)
+    goalkeepers = [
+        p for p in ranked if int(p.get("is_goalkeeper") or 0) == 1
+    ]
+    field_players = [
+        p for p in ranked if int(p.get("is_goalkeeper") or 0) != 1
+    ]
+
+    if len(available) < 11:
+        selected = ranked
+        designated = goalkeepers[0] if goalkeepers else ranked[0]
+    elif goalkeepers:
+        selected = [goalkeepers[0]] + field_players[:10]
+        missing = 11 - len(selected)
+        if missing > 0:
+            selected.extend(goalkeepers[1:1 + missing])
+        designated = goalkeepers[0]
+    else:
+        selected = field_players[:11]
+        designated = selected[0]
+
+    captain = min(selected, key=rank)
+    return {
+        "selected_ids": [int(p["id"]) for p in selected],
+        "goalkeeper_id": int(designated["id"]),
+        "captain_id": int(captain["id"]),
+    }
+
+
+def generate_team_names(existing_names, count, prefix="Equipo"):
+    """Genera nombres 'Equipo N' libres sin distinguir mayúsculas."""
+    used = {
+        str(name).strip().lower()
+        for name in existing_names
+        if str(name).strip()
+    }
+    names = []
+    number = 1
+    while len(names) < max(0, int(count)):
+        candidate = f"{prefix} {number}"
+        number += 1
+        if candidate.lower() in used:
+            continue
+        used.add(candidate.lower())
+        names.append(candidate)
+    return names
+
+
 def generate_missing_players(existing_players):
     """Completa una plantilla hasta 25 jugadores, con 2 porteros si es posible."""
     existing = list(existing_players)

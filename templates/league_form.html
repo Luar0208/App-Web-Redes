@@ -9,6 +9,14 @@
     <label for="name">Nombre de la liga</label>
     <input type="text" id="name" name="name" maxlength="100" value="{{ league.name if league else '' }}" required autofocus>
 
+    <label for="team_target">Número de equipos objetivo (opcional)</label>
+    <input type="number" id="team_target" name="team_target" min="2" max="64"
+           value="{% if league and league.team_target is not none %}{{ league.team_target }}{% endif %}"
+           {% if league and league.status != 'draft' %}disabled{% endif %}>
+    <p class="hint">
+        Entre 2 y 64 equipos. Solo se puede editar en borrador; si se alcanza, amplía el objetivo para crear más equipos.
+    </p>
+
     <button type="submit">{% if league %}Guardar cambios{% else %}Crear liga{% endif %}</button>
 </form>
 
