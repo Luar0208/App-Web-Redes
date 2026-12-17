@@ -46,6 +46,8 @@ def _column_exists(cur, table, column):
 def _ensure_column(cur, table, column, definition):
     if not _column_exists(cur, table, column):
         cur.execute(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {definition}")
+        return True
+    return False
 
 
 def _fk_delete_rule(cur, table, name):
@@ -103,6 +105,7 @@ def init_db():
             user_id INT NULL,
             name VARCHAR(100) NOT NULL,
             elo DECIMAL(8, 2) NOT NULL DEFAULT 1500.00,
+            initial_elo DECIMAL(8, 2) NOT NULL DEFAULT 1500.00,
             enrolled TINYINT(1) NOT NULL DEFAULT 1,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             UNIQUE KEY uq_team_league_name (league_id, name),
@@ -119,6 +122,7 @@ def init_db():
             name VARCHAR(100) NOT NULL,
             number TINYINT NOT NULL,
             elo DECIMAL(8, 2) NOT NULL DEFAULT 1500.00,
+            initial_elo DECIMAL(8, 2) NOT NULL DEFAULT 1500.00,
             is_goalkeeper TINYINT(1) NOT NULL DEFAULT 0,
             active TINYINT(1) NOT NULL DEFAULT 1,
             left_at DATETIME NULL,
@@ -185,6 +189,20 @@ def init_db():
             CONSTRAINT fk_event_assist FOREIGN KEY (assist_player_id) REFERENCES players(id) ON DELETE SET NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """,
+        """
+        CREATE TABLE IF NOT EXISTS season_archives (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            source_league_id INT NULL,
+            league_name VARCHAR(100) NOT NULL,
+            champion_name VARCHAR(100) NULL,
+            team_count SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+            archived_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            snapshot LONGTEXT NOT NULL,
+            KEY idx_archive_source_league (source_league_id),
+            KEY idx_archive_date (archived_at),
+            CONSTRAINT fk_archive_league FOREIGN KEY (source_league_id) REFERENCES leagues(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """,
     ]
 
     conn = None
@@ -200,8 +218,22 @@ def init_db():
             _ensure_column(cur, "leagues", "started_at", "DATETIME NULL")
             _ensure_column(cur, "leagues", "finished_at", "DATETIME NULL")
             _ensure_column(cur, "teams", "elo", "DECIMAL(8, 2) NOT NULL DEFAULT 1500.00")
+            if _ensure_column(
+                cur,
+                "teams",
+                "initial_elo",
+                "DECIMAL(8, 2) NOT NULL DEFAULT 1500.00",
+            ):
+                cur.execute("UPDATE teams SET initial_elo = elo")
             _ensure_column(cur, "teams", "enrolled", "TINYINT(1) NOT NULL DEFAULT 1")
             _ensure_column(cur, "players", "elo", "DECIMAL(8, 2) NOT NULL DEFAULT 1500.00")
+            if _ensure_column(
+                cur,
+                "players",
+                "initial_elo",
+                "DECIMAL(8, 2) NOT NULL DEFAULT 1500.00",
+            ):
+                cur.execute("UPDATE players SET initial_elo = elo")
             _ensure_column(cur, "players", "is_goalkeeper", "TINYINT(1) NOT NULL DEFAULT 0")
             _ensure_column(cur, "players", "active", "TINYINT(1) NOT NULL DEFAULT 1")
             _ensure_column(cur, "players", "left_at", "DATETIME NULL")

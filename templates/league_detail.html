@@ -39,19 +39,29 @@
             {% elif league.team_target %}
             <span class="badge badge-active">objetivo completo: {{ teams|length }}/{{ league.team_target }}</span>
             {% endif %}
-            <form class="inline-form" action="{{ url_for('league_start', league_id=league.id) }}" method="POST" onsubmit="return confirm('¿Iniciar la liga y generar el calendario?');">
+            <form class="inline-form" action="{{ url_for('league_start', league_id=league.id) }}" method="POST" onsubmit="return confirm('¿Iniciar la liga y generar el calendario? Se conservarán los Elo actuales.');">
                 <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
                 <button type="submit">Iniciar liga</button>
             </form>
+            <form class="inline-form" action="{{ url_for('league_randomize_elo', league_id=league.id) }}" method="POST" onsubmit="return confirm('¿Aleatorizar el Elo de todos los equipos y jugadores activos de esta liga? Se sustituirán sus valores actuales e iniciales.');">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn-warning">Aleatorizar Elo</button>
+            </form>
         {% endif %}
         {% if league.status == 'active' %}
-            <form class="inline-form" action="{{ url_for('league_finish', league_id=league.id) }}" method="POST" onsubmit="return confirm('¿Finalizar la liga?');">
+            {% if pending_matches > 0 %}
+            <form class="inline-form" action="{{ url_for('league_simulate', league_id=league.id) }}" method="POST" onsubmit="return confirm('¿Simular los {{ pending_matches }} partido(s) pendientes, finalizar la liga y guardarla en el historial? Se reutilizarán las alineaciones válidas y el resto se autocompletará.');">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                <button type="submit">Simular temporada ({{ pending_matches }})</button>
+            </form>
+            {% endif %}
+            <form class="inline-form" action="{{ url_for('league_finish', league_id=league.id) }}" method="POST" onsubmit="return confirm('¿Finalizar la liga y guardarla en el historial?');">
                 <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
                 <button type="submit">Finalizar liga</button>
             </form>
         {% endif %}
         {% if league.status != 'draft' %}
-            <form class="inline-form" action="{{ url_for('league_reset', league_id=league.id) }}" method="POST" onsubmit="return confirm('¿Reiniciar la liga? Se borrarán calendario, partidos y Elo.');">
+            <form class="inline-form" action="{{ url_for('league_reset', league_id=league.id) }}" method="POST" onsubmit="return confirm('¿Reiniciar la liga? Se borrarán calendario, partidos, alineaciones, eventos y sanciones; se conservarán equipos y Elo.');">
                 <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="btn-warning">Reiniciar liga</button>
             </form>

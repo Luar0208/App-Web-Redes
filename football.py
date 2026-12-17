@@ -7,8 +7,28 @@ PLAYER_ELO_START = 1500.0
 TEAM_ELO_K = 24.0
 PLAYER_ELO_K = 16.0
 HOME_ADVANTAGE = 60.0
+PREDICTION_HOME_ADVANTAGE = 30.0
+TEAM_ELO_RANDOM_SPREAD = 50.0
+PLAYER_ELO_RANDOM_SPREAD = 100.0
 GOALKEEPER_NUMBERS = (1, 13, 25)
 FIELD_NUMBERS = tuple(range(2, 26))
+
+
+def random_team_elo(rng=None):
+    rng = rng or random.Random()
+    return round(
+        TEAM_ELO_START + rng.uniform(-TEAM_ELO_RANDOM_SPREAD, TEAM_ELO_RANDOM_SPREAD),
+        2,
+    )
+
+
+def random_player_elo(rng=None):
+    rng = rng or random.Random()
+    return round(
+        PLAYER_ELO_START
+        + rng.uniform(-PLAYER_ELO_RANDOM_SPREAD, PLAYER_ELO_RANDOM_SPREAD),
+        2,
+    )
 
 
 def generate_double_round_robin(team_ids, rng=None):
@@ -67,13 +87,16 @@ def _poisson_pmf(k, lam):
     return math.exp(-lam) * (lam ** k) / math.factorial(k)
 
 
-def poisson_prediction(home_elo, away_elo, max_goals=6):
-    """Predicción local Elo + Poisson (sin guardar snapshots)."""
-    diff = (float(home_elo) + HOME_ADVANTAGE) - float(away_elo)
+def _prediction_xg(home_elo, away_elo):
+    diff = (float(home_elo) + PREDICTION_HOME_ADVANTAGE) - float(away_elo)
     home_xg = 1.35 * (10 ** (diff / 800.0))
     away_xg = 1.15 * (10 ** (-diff / 800.0))
-    home_xg = max(0.2, min(4.0, home_xg))
-    away_xg = max(0.2, min(4.0, away_xg))
+    return max(0.2, min(4.0, home_xg)), max(0.2, min(4.0, away_xg))
+
+
+def poisson_prediction(home_elo, away_elo, max_goals=6):
+    """Predicción local Elo + Poisson (sin guardar snapshots)."""
+    home_xg, away_xg = _prediction_xg(home_elo, away_elo)
 
     matrix = []
     total = 0.0
@@ -110,6 +133,170 @@ def poisson_prediction(home_elo, away_elo, max_goals=6):
         "likely_score": best,
         "likely_probability": round(best_prob, 4),
     }
+
+
+def _sample_poisson(lam, rng):
+    limit = math.exp(-lam)
+    goals = 0
+    product = 1.0
+    while True:
+        goals += 1
+        product *= rng.random()
+        if product <= limit:
+            return goals - 1
+
+
+def simulate_match_score(home_elo, away_elo, rng=None):
+    rng = rng or random.Random()
+    home_xg, away_xg = _prediction_xg(home_elo, away_elo)
+    return {
+        "home_goals": _sample_poisson(home_xg, rng),
+        "away_goals": _sample_poisson(away_xg, rng),
+        "home_xg": round(home_xg, 3),
+        "away_xg": round(away_xg, 3),
+    }
+
+
+def _weighted_player_choice(player_ids, players_by_id, rng):
+    ids = list(player_ids)
+    weights = []
+    for pid in ids:
+        player = players_by_id.get(pid, {})
+        try:
+            elo = float(player.get("elo", 1500) or 1500)
+        except (TypeError, ValueError):
+            elo = 1500.0
+        weight = max(0.5, 5.0 + (elo - 1400.0) / 20.0)
+        if int(player.get("is_goalkeeper") or 0) == 1:
+            weight *= 0.08
+        weights.append(weight)
+    total = sum(weights)
+    threshold = rng.random() * total
+    cumulative = 0.0
+    for pid, weight in zip(ids, weights):
+        cumulative += weight
+        if threshold <= cumulative:
+            return pid
+    return ids[-1]
+
+
+def simulate_match_events(
+    home_players,
+    away_players,
+    home_team_id,
+    away_team_id,
+    home_goals,
+    away_goals,
+    rng=None,
+):
+    """Genera eventos cronológicos; se detiene si un equipo baja de 7."""
+    rng = rng or random.Random()
+    home_team_id = int(home_team_id)
+    away_team_id = int(away_team_id)
+    players_by_team = {
+        home_team_id: {int(p["id"]): p for p in home_players},
+        away_team_id: {int(p["id"]): p for p in away_players},
+    }
+    on_field = {
+        home_team_id: set(players_by_team[home_team_id]),
+        away_team_id: set(players_by_team[away_team_id]),
+    }
+
+    slots = []
+    for team_id, goals in ((home_team_id, home_goals), (away_team_id, away_goals)):
+        for _ in range(int(goals)):
+            slots.append(
+                {"kind": "goal", "team_id": team_id, "minute": rng.randint(1, 90)}
+            )
+
+    for team_id in (home_team_id, away_team_id):
+        yellow_count = min(5, _sample_poisson(0.7, rng))
+        for _ in range(yellow_count):
+            slots.append(
+                {
+                    "kind": "yellow_card",
+                    "team_id": team_id,
+                    "minute": rng.randint(1, 90),
+                }
+            )
+        if rng.random() < 0.04:
+            slots.append(
+                {
+                    "kind": "red_card",
+                    "team_id": team_id,
+                    "minute": rng.randint(1, 90),
+                }
+            )
+
+    rng.shuffle(slots)
+    slots.sort(key=lambda slot: slot["minute"])
+
+    yellow_counts = defaultdict(int)
+    events = []
+    for slot in slots:
+        team_id = slot["team_id"]
+        active_ids = on_field[team_id]
+        if not active_ids:
+            break
+        players = players_by_team[team_id]
+
+        if slot["kind"] == "goal":
+            scorer_id = _weighted_player_choice(active_ids, players, rng)
+            assist_id = None
+            candidates = [pid for pid in active_ids if pid != scorer_id]
+            if candidates and rng.random() < 0.7:
+                assist_id = _weighted_player_choice(candidates, players, rng)
+            events.append(
+                {
+                    "team_id": team_id,
+                    "player_id": scorer_id,
+                    "assist_player_id": assist_id,
+                    "type": "goal",
+                    "red_reason": None,
+                    "minute": slot["minute"],
+                }
+            )
+        elif slot["kind"] == "yellow_card":
+            eligible = [
+                pid
+                for pid in active_ids
+                if yellow_counts[(team_id, pid)] < 2
+            ]
+            if not eligible:
+                continue
+            player_id = _weighted_player_choice(eligible, players, rng)
+            events.append(
+                {
+                    "team_id": team_id,
+                    "player_id": player_id,
+                    "assist_player_id": None,
+                    "type": "yellow_card",
+                    "red_reason": None,
+                    "minute": slot["minute"],
+                }
+            )
+            yellow_counts[(team_id, player_id)] += 1
+            if yellow_counts[(team_id, player_id)] >= 2:
+                active_ids.remove(player_id)
+                if len(active_ids) < 7:
+                    break
+        else:
+            player_id = _weighted_player_choice(active_ids, players, rng)
+            events.append(
+                {
+                    "team_id": team_id,
+                    "player_id": player_id,
+                    "assist_player_id": None,
+                    "type": "red_card",
+                    "red_reason": "direct",
+                    "minute": slot["minute"],
+                }
+            )
+            active_ids.remove(player_id)
+            if len(active_ids) < 7:
+                break
+
+    return events
 
 
 def match_sort_key(match):
@@ -383,10 +570,26 @@ def calculate_elo(
     events_by_match,
     team_ids,
     player_ids,
+    team_initial_elo=None,
+    player_initial_elo=None,
 ):
-    """Recalcula Elo de equipo y jugador desde cero para una liga."""
-    team_elo = {int(tid): TEAM_ELO_START for tid in team_ids}
-    player_elo = {int(pid): PLAYER_ELO_START for pid in player_ids}
+    """Recalcula Elo de equipo y jugador desde sus valores iniciales."""
+    team_bases = {
+        int(tid): float(elo)
+        for tid, elo in (team_initial_elo or {}).items()
+        if elo is not None
+    }
+    player_bases = {
+        int(pid): float(elo)
+        for pid, elo in (player_initial_elo or {}).items()
+        if elo is not None
+    }
+    team_elo = {
+        int(tid): team_bases.get(int(tid), TEAM_ELO_START) for tid in team_ids
+    }
+    player_elo = {
+        int(pid): player_bases.get(int(pid), PLAYER_ELO_START) for pid in player_ids
+    }
 
     for match in sorted(matches, key=match_sort_key):
         if match.get("status") != "finished":
@@ -401,8 +604,8 @@ def calculate_elo(
         home_goals = int(home_goals)
         away_goals = int(away_goals)
 
-        home_before = team_elo.get(home_id, TEAM_ELO_START)
-        away_before = team_elo.get(away_id, TEAM_ELO_START)
+        home_before = team_elo.get(home_id, team_bases.get(home_id, TEAM_ELO_START))
+        away_before = team_elo.get(away_id, team_bases.get(away_id, TEAM_ELO_START))
         expected_home = 1.0 / (
             1.0 + 10 ** (-(((home_before + HOME_ADVANTAGE) - away_before) / 400.0))
         )
@@ -430,12 +633,14 @@ def calculate_elo(
         if not home_lineup or not away_lineup:
             continue
 
-        home_avg = sum(player_elo.get(pid, PLAYER_ELO_START) for pid in home_lineup) / len(
-            home_lineup
-        )
-        away_avg = sum(player_elo.get(pid, PLAYER_ELO_START) for pid in away_lineup) / len(
-            away_lineup
-        )
+        home_avg = sum(
+            player_elo.get(pid, player_bases.get(pid, PLAYER_ELO_START))
+            for pid in home_lineup
+        ) / len(home_lineup)
+        away_avg = sum(
+            player_elo.get(pid, player_bases.get(pid, PLAYER_ELO_START))
+            for pid in away_lineup
+        ) / len(away_lineup)
 
         goals = defaultdict(int)
         assists = defaultdict(int)
@@ -456,14 +661,14 @@ def calculate_elo(
             away_actual = 1.0
 
         for pid in home_lineup:
-            own = player_elo.get(pid, PLAYER_ELO_START)
+            own = player_elo.get(pid, player_bases.get(pid, PLAYER_ELO_START))
             expected = 1.0 / (1.0 + 10 ** (-((own - away_avg) / 400.0)))
             actual = home_actual + 0.15 * goals[pid] + 0.08 * assists[pid]
             actual = max(0.0, min(1.0, actual))
             player_elo[pid] = round(own + PLAYER_ELO_K * (actual - expected), 2)
 
         for pid in away_lineup:
-            own = player_elo.get(pid, PLAYER_ELO_START)
+            own = player_elo.get(pid, player_bases.get(pid, PLAYER_ELO_START))
             expected = 1.0 / (1.0 + 10 ** (-((own - home_avg) / 400.0)))
             actual = away_actual + 0.15 * goals[pid] + 0.08 * assists[pid]
             actual = max(0.0, min(1.0, actual))

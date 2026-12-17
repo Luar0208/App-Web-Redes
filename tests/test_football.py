@@ -82,6 +82,29 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(football.generate_double_round_robin([1]), [])
 
 
+class RandomEloTests(unittest.TestCase):
+    def test_team_and_player_ranges_and_determinism(self):
+        rng_a = random.Random(2026)
+        rng_b = random.Random(2026)
+        team_values = []
+        player_values = []
+        for _ in range(100):
+            team_a = football.random_team_elo(rng_a)
+            team_b = football.random_team_elo(rng_b)
+            player_a = football.random_player_elo(rng_a)
+            player_b = football.random_player_elo(rng_b)
+            self.assertEqual(team_a, team_b)
+            self.assertEqual(player_a, player_b)
+            self.assertGreaterEqual(team_a, 1450.0)
+            self.assertLessEqual(team_a, 1550.0)
+            self.assertGreaterEqual(player_a, 1400.0)
+            self.assertLessEqual(player_a, 1600.0)
+            team_values.append(team_a)
+            player_values.append(player_a)
+        self.assertGreater(len(set(team_values)), 1)
+        self.assertGreater(len(set(player_values)), 1)
+
+
 class LineupTests(unittest.TestCase):
     def test_eleven_required_when_more_than_ten_available(self):
         players = make_players(13, goalkeeper_ids={1})
@@ -419,6 +442,43 @@ class EloTests(unittest.TestCase):
         self.assertGreater(player_elo[10], 1500)
         self.assertLess(player_elo[20], 1500)
 
+    def test_initial_elo_bases_are_preserved_and_used(self):
+        team_base_elo, player_base_elo = football.calculate_elo(
+            [],
+            {},
+            {},
+            [1, 2],
+            [10, 20],
+            team_initial_elo={1: 1700, 2: 1400},
+            player_initial_elo={10: 1600, 20: 1300},
+        )
+        self.assertEqual(team_base_elo, {1: 1700.0, 2: 1400.0})
+        self.assertEqual(player_base_elo, {10: 1600.0, 20: 1300.0})
+
+        match = finished_match(1, 1, home_goals=1, away_goals=0)
+        lineups = {
+            1: [
+                {"team_id": 1, "player_id": 10},
+                {"team_id": 2, "player_id": 20},
+            ]
+        }
+        events = {
+            1: [{"type": "goal", "player_id": 10, "assist_player_id": None}]
+        }
+        team_elo, player_elo = football.calculate_elo(
+            [match],
+            lineups,
+            events,
+            [1, 2],
+            [10, 20],
+            team_initial_elo={1: 1700, 2: 1400},
+            player_initial_elo={10: 1600, 20: 1300},
+        )
+        self.assertGreater(team_elo[1], 1700)
+        self.assertLess(team_elo[2], 1400)
+        self.assertGreater(player_elo[10], 1600)
+        self.assertLess(player_elo[20], 1300)
+
 
 class StandingsTests(unittest.TestCase):
     def test_points_goal_difference_and_awarded_result(self):
@@ -469,10 +529,106 @@ class PredictionTests(unittest.TestCase):
         self.assertAlmostEqual(total, 1.0, places=3)
         self.assertGreater(prediction["home_win"], prediction["away_win"])
 
+    def test_prediction_uses_smaller_home_advantage(self):
+        prediction = football.poisson_prediction(1500, 1500)
+        expected_home_xg = round(1.35 * (10 ** (30.0 / 800.0)), 3)
+        expected_away_xg = round(1.15 * (10 ** (-30.0 / 800.0)), 3)
+        self.assertEqual(football.PREDICTION_HOME_ADVANTAGE, 30.0)
+        self.assertEqual(football.HOME_ADVANTAGE, 60.0)
+        self.assertEqual(prediction["home_xg"], expected_home_xg)
+        self.assertEqual(prediction["away_xg"], expected_away_xg)
+        self.assertGreater(prediction["home_win"], prediction["away_win"])
+
     def test_higher_elo_increases_win_probability(self):
         low = football.poisson_prediction(1500, 1500)
         high = football.poisson_prediction(1700, 1500)
         self.assertGreater(high["home_win"], low["home_win"])
+
+
+def simulation_players(team_id, count=11):
+    return [
+        {
+            "id": team_id * 100 + i,
+            "team_id": team_id,
+            "number": i,
+            "is_goalkeeper": 1 if i == 1 else 0,
+            "elo": 1500,
+        }
+        for i in range(1, count + 1)
+    ]
+
+
+def expelling_event_index(events):
+    yellows = Counter()
+    for index, item in enumerate(events):
+        if item["type"] == "yellow_card":
+            key = (item["team_id"], item["player_id"])
+            yellows[key] += 1
+            if yellows[key] >= 2:
+                return index
+        elif item["type"] == "red_card" and item.get("red_reason") != "second_yellow":
+            return index
+    return None
+
+
+class SimulationTests(unittest.TestCase):
+    def test_simulate_score_is_deterministic_and_reacts_to_elo(self):
+        first = football.simulate_match_score(1600, 1450, random.Random(7))
+        second = football.simulate_match_score(1600, 1450, random.Random(7))
+        self.assertEqual(first, second)
+        self.assertGreaterEqual(first["home_goals"], 0)
+        self.assertGreaterEqual(first["away_goals"], 0)
+        self.assertGreater(first["home_xg"], first["away_xg"])
+
+        home_goals = away_goals = 0
+        for seed in range(300):
+            score = football.simulate_match_score(1700, 1400, random.Random(seed))
+            home_goals += score["home_goals"]
+            away_goals += score["away_goals"]
+        self.assertGreater(home_goals, away_goals)
+
+    def test_simulate_events_are_valid_and_respect_lineups(self):
+        home = simulation_players(1)
+        away = simulation_players(2)
+        events = football.simulate_match_events(
+            home, away, 1, 2, 3, 2, random.Random(42)
+        )
+        home_ids = {player["id"] for player in home}
+        away_ids = {player["id"] for player in away}
+        goals = {"home": 0, "away": 0}
+        minutes = [item["minute"] for item in events]
+        self.assertEqual(minutes, sorted(minutes))
+
+        for item in events:
+            valid_ids = home_ids if item["team_id"] == 1 else away_ids
+            self.assertIn(item["player_id"], valid_ids)
+            self.assertGreaterEqual(item["minute"], 1)
+            self.assertLessEqual(item["minute"], 90)
+            self.assertIn(item["type"], ("goal", "yellow_card", "red_card"))
+            if item["assist_player_id"] is not None:
+                self.assertEqual(item["type"], "goal")
+                self.assertIn(item["assist_player_id"], valid_ids)
+                self.assertNotEqual(item["assist_player_id"], item["player_id"])
+            if item["type"] == "goal":
+                goals["home" if item["team_id"] == 1 else "away"] += 1
+            if item["type"] == "red_card":
+                self.assertEqual(item["red_reason"], "direct")
+        self.assertEqual(goals, {"home": 3, "away": 2})
+
+    def test_events_stop_when_a_team_drops_below_seven(self):
+        home = simulation_players(1, count=7)
+        away = simulation_players(2, count=7)
+        found = False
+        for seed in range(500):
+            events = football.simulate_match_events(
+                home, away, 1, 2, 1, 1, random.Random(seed)
+            )
+            index = expelling_event_index(events)
+            if index is not None:
+                found = True
+                self.assertEqual(index, len(events) - 1)
+                break
+        self.assertTrue(found)
 
 
 if __name__ == "__main__":

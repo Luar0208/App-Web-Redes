@@ -1,7 +1,11 @@
 import hmac
+import json
 import os
+import random
 import secrets
 from collections import defaultdict
+from datetime import date, datetime
+from decimal import Decimal
 from functools import wraps
 
 import pymysql
@@ -22,6 +26,10 @@ from football import (
     lineup_validation,
     match_sort_key,
     poisson_prediction,
+    random_player_elo,
+    random_team_elo,
+    simulate_match_events,
+    simulate_match_score,
 )
 
 app = Flask(__name__)
@@ -177,8 +185,8 @@ def _match_or_404(cur, match_id):
 def _fetch_league_teams(cur, league_id):
     cur.execute(
         """
-        SELECT t.id, t.name, t.user_id, t.elo, t.enrolled, t.created_at,
-               u.username
+        SELECT t.id, t.name, t.user_id, t.elo, t.initial_elo, t.enrolled,
+               t.created_at, u.username
         FROM teams t
         LEFT JOIN users u ON u.id = t.user_id
         WHERE t.league_id = %s
@@ -481,11 +489,89 @@ def _reevaluate_under_min(conn, match_id):
 
 def _recalculate_elo(conn, league_id):
     with conn.cursor() as cur:
-        cur.execute("SELECT id FROM teams WHERE league_id = %s", (league_id,))
-        team_ids = [int(row["id"]) for row in cur.fetchall()]
+        cur.execute(
+            "SELECT id, initial_elo FROM teams WHERE league_id = %s", (league_id,)
+        )
+        team_rows = cur.fetchall()
+        team_ids = [int(row["id"]) for row in team_rows]
+        team_initial_elo = {
+            int(row["id"]): row["initial_elo"]
+            for row in team_rows
+            if row["initial_elo"] is not None
+        }
         cur.execute(
             """
-            SELECT DISTINCT p.id
+            SELECT p.id, p.initial_elo
+            FROM players p
+            WHERE p.team_id IN (SELECT id FROM teams WHERE league_id = %s)
+            UNION
+            SELECT p.id, p.initial_elo
+            FROM match_lineups ml
+            JOIN matches m ON m.id = ml.match_id
+            JOIN players p ON p.id = ml.player_id
+            WHERE m.league_id = %s
+            UNION
+            SELECT p.id, p.initial_elo
+            FROM match_events me
+            JOIN matches m ON m.id = me.match_id
+            JOIN players p ON p.id = me.player_id
+            WHERE m.league_id = %s
+            UNION
+            SELECT p.id, p.initial_elo
+            FROM match_events me
+            JOIN matches m ON m.id = me.match_id
+            JOIN players p ON p.id = me.assist_player_id
+            WHERE m.league_id = %s
+            """,
+            (league_id, league_id, league_id, league_id),
+        )
+        player_rows = cur.fetchall()
+        player_ids = [int(row["id"]) for row in player_rows]
+        player_initial_elo = {
+            int(row["id"]): row["initial_elo"]
+            for row in player_rows
+            if row["initial_elo"] is not None
+        }
+        matches = _fetch_matches(cur, league_id)
+        lineups = _group_by_match(_fetch_lineups_for_league(cur, league_id))
+        events = _group_by_match(_fetch_events_for_league(cur, league_id))
+
+    team_elo, player_elo = calculate_elo(
+        matches,
+        lineups,
+        events,
+        team_ids,
+        player_ids,
+        team_initial_elo=team_initial_elo,
+        player_initial_elo=player_initial_elo,
+    )
+    with conn.cursor() as cur:
+        for tid, value in team_elo.items():
+            cur.execute("UPDATE teams SET elo = %s WHERE id = %s", (value, tid))
+        for pid, value in player_elo.items():
+            cur.execute("UPDATE players SET elo = %s WHERE id = %s", (value, pid))
+
+
+def _archive_json_default(value):
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, (datetime, date)):
+        return value.isoformat(sep=" ")
+    return str(value)
+
+
+def _archive_league(conn, league_id):
+    with conn.cursor() as cur:
+        league = _league_or_404(cur, league_id)
+        teams = _fetch_league_teams(cur, league_id)
+        matches = _fetch_matches(cur, league_id)
+        standings = compute_standings(teams, matches)
+        lineups_by_match = _group_by_match(_fetch_lineups_for_league(cur, league_id))
+        events_by_match = _group_by_match(_fetch_events_for_league(cur, league_id))
+
+        cur.execute(
+            """
+            SELECT p.id
             FROM players p
             WHERE p.team_id IN (SELECT id FROM teams WHERE league_id = %s)
             UNION
@@ -507,18 +593,313 @@ def _recalculate_elo(conn, league_id):
             (league_id, league_id, league_id, league_id),
         )
         player_ids = [int(row["id"]) for row in cur.fetchall()]
-        matches = _fetch_matches(cur, league_id)
-        lineups = _group_by_match(_fetch_lineups_for_league(cur, league_id))
-        events = _group_by_match(_fetch_events_for_league(cur, league_id))
+        directory = []
+        if player_ids:
+            placeholders = ", ".join(["%s"] * len(player_ids))
+            cur.execute(
+                f"""
+                SELECT p.id, p.name, p.number, p.elo, p.initial_elo,
+                       p.is_goalkeeper, p.active, p.left_at, p.team_id,
+                       t.name AS team_name
+                FROM players p
+                LEFT JOIN teams t ON t.id = p.team_id
+                WHERE p.id IN ({placeholders})
+                ORDER BY t.name IS NULL, t.name, p.number, p.id
+                """,
+                tuple(player_ids),
+            )
+            directory = cur.fetchall()
 
-    team_elo, player_elo = calculate_elo(
-        matches, lineups, events, team_ids, player_ids
+        discipline_context = _load_discipline_context(conn, league_id)
+        discipline = []
+        for team in discipline_context["teams"]:
+            team_players = [
+                player
+                for player in discipline_context["players"]
+                if int(player["team_id"]) == int(team["id"])
+            ]
+            state = compute_discipline(
+                discipline_context["matches"],
+                discipline_context["lineups"],
+                discipline_context["events"],
+                [int(player["id"]) for player in team_players],
+                team_id=team["id"],
+            )
+            for player in team_players:
+                st = state[int(player["id"])]
+                discipline.append(
+                    {
+                        "team_name": team["name"],
+                        "player_id": player["id"],
+                        "player_name": player["name"],
+                        "number": player["number"],
+                        "yellow_count": st["yellow_count"],
+                        "remaining_ban": st["remaining_ban"],
+                        "red_cards": st["red_cards"],
+                        "second_yellows": st["second_yellows"],
+                        "bans_total": st["bans_total"],
+                    }
+                )
+        discipline.sort(
+            key=lambda row: (
+                row["team_name"].lower(),
+                -row["remaining_ban"],
+                -row["yellow_count"],
+                row["number"],
+            )
+        )
+
+        rounds = []
+        round_numbers = sorted({int(match["round_number"]) for match in matches})
+        for round_number in round_numbers:
+            round_matches = []
+            playing = set()
+            for match in matches:
+                if int(match["round_number"]) != round_number:
+                    continue
+                item = dict(match)
+                playing.add(int(match["home_team_id"]))
+                playing.add(int(match["away_team_id"]))
+                lineup_rows = [
+                    dict(row) for row in lineups_by_match.get(match["id"], [])
+                ]
+                item["events"] = [
+                    dict(row) for row in events_by_match.get(match["id"], [])
+                ]
+                item["lineups"] = lineup_rows
+                item["home_lineups"] = [
+                    row
+                    for row in lineup_rows
+                    if int(row["team_id"]) == int(match["home_team_id"])
+                ]
+                item["away_lineups"] = [
+                    row
+                    for row in lineup_rows
+                    if int(row["team_id"]) == int(match["away_team_id"])
+                ]
+                round_matches.append(item)
+            byes = [
+                team["name"]
+                for team in teams
+                if int(team["enrolled"]) == 1 and int(team["id"]) not in playing
+            ]
+            rounds.append(
+                {
+                    "round_number": round_number,
+                    "matches": round_matches,
+                    "byes": byes,
+                }
+            )
+
+        snapshot = {
+            "version": 1,
+            "league": dict(league),
+            "standings": [dict(row) for row in standings],
+            "teams": [dict(row) for row in teams],
+            "players": [dict(row) for row in directory],
+            "discipline": discipline,
+            "rounds": rounds,
+        }
+        champion_name = standings[0]["name"] if standings else None
+        cur.execute(
+            """
+            INSERT INTO season_archives
+                (source_league_id, league_name, champion_name, team_count,
+                 archived_at, snapshot)
+            VALUES (%s, %s, %s, %s, NOW(), %s)
+            """,
+            (
+                league_id,
+                league["name"],
+                champion_name,
+                len(standings),
+                json.dumps(snapshot, ensure_ascii=False, default=_archive_json_default),
+            ),
+        )
+        return cur.lastrowid
+
+
+def _simulation_lineup(conn, match, team_id, available, ignore_saved):
+    if not ignore_saved:
+        ok, _ = _validate_saved_lineup(conn, match, team_id, available)
+        if ok:
+            rows = _lineup_rows(conn, match["id"], team_id)
+            goalkeeper_id = next(
+                (
+                    int(row["player_id"])
+                    for row in rows
+                    if int(row["is_goalkeeper"]) == 1
+                ),
+                None,
+            )
+            captain_id = next(
+                (
+                    int(row["player_id"])
+                    for row in rows
+                    if int(row["is_captain"]) == 1
+                ),
+                None,
+            )
+            return {
+                "selected_ids": [int(row["player_id"]) for row in rows],
+                "goalkeeper_id": goalkeeper_id,
+                "captain_id": captain_id,
+            }
+    generated = auto_lineup(available)
+    if not generated:
+        raise ValueError("No se pudo generar una alineación para la simulación.")
+    return generated
+
+
+def _simulation_summary(conn, match_id):
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT status, award_reason, home_goals, away_goals
+            FROM matches WHERE id = %s
+            """,
+            (match_id,),
+        )
+        return dict(cur.fetchone())
+
+
+def _simulate_match_in_transaction(conn, match, rng):
+    match_id = int(match["id"])
+    home_id = int(match["home_team_id"])
+    away_id = int(match["away_team_id"])
+    reset_from_zero = match["status"] == "live"
+
+    with conn.cursor() as cur:
+        if reset_from_zero:
+            cur.execute("DELETE FROM match_lineups WHERE match_id = %s", (match_id,))
+            cur.execute("DELETE FROM match_events WHERE match_id = %s", (match_id,))
+        cur.execute(
+            """
+            UPDATE matches
+            SET status = 'live', started_at = NOW(), played_at = NULL,
+                award_reason = NULL, home_goals = 0, away_goals = 0
+            WHERE id = %s
+            """,
+            (match_id,),
+        )
+
+    home_players = _team_availability(conn, match, home_id)
+    away_players = _team_availability(conn, match, away_id)
+    home_available = [player for player in home_players if player["available"]]
+    away_available = [player for player in away_players if player["available"]]
+
+    if len(home_available) < 7 or len(away_available) < 7:
+        if len(home_available) < 7 and len(away_available) < 7:
+            winner_id = None
+        elif len(home_available) < 7:
+            winner_id = away_id
+        else:
+            winner_id = home_id
+        _award_no_show(conn, match, winner_id)
+        return _simulation_summary(conn, match_id)
+
+    home_selection = _simulation_lineup(
+        conn, match, home_id, home_available, ignore_saved=reset_from_zero
+    )
+    away_selection = _simulation_lineup(
+        conn, match, away_id, away_available, ignore_saved=reset_from_zero
+    )
+
+    with conn.cursor() as cur:
+        cur.execute("DELETE FROM match_lineups WHERE match_id = %s", (match_id,))
+        for team_id, selection in (
+            (home_id, home_selection),
+            (away_id, away_selection),
+        ):
+            for player_id in selection["selected_ids"]:
+                cur.execute(
+                    """
+                    INSERT INTO match_lineups
+                        (match_id, team_id, player_id, is_goalkeeper, is_captain)
+                    VALUES (%s, %s, %s, %s, %s)
+                    """,
+                    (
+                        match_id,
+                        team_id,
+                        player_id,
+                        1 if player_id == selection["goalkeeper_id"] else 0,
+                        1 if player_id == selection["captain_id"] else 0,
+                    ),
+                )
+
+    home_by_id = {int(player["id"]): player for player in home_available}
+    away_by_id = {int(player["id"]): player for player in away_available}
+    home_lineup_players = [
+        home_by_id[int(pid)] for pid in home_selection["selected_ids"]
+    ]
+    away_lineup_players = [
+        away_by_id[int(pid)] for pid in away_selection["selected_ids"]
+    ]
+
+    score = simulate_match_score(match["home_elo"], match["away_elo"], rng)
+    events = simulate_match_events(
+        home_lineup_players,
+        away_lineup_players,
+        home_id,
+        away_id,
+        score["home_goals"],
+        score["away_goals"],
+        rng,
     )
     with conn.cursor() as cur:
-        for tid, value in team_elo.items():
-            cur.execute("UPDATE teams SET elo = %s WHERE id = %s", (value, tid))
-        for pid, value in player_elo.items():
-            cur.execute("UPDATE players SET elo = %s WHERE id = %s", (value, pid))
+        for event in events:
+            cur.execute(
+                """
+                INSERT INTO match_events
+                    (match_id, team_id, player_id, assist_player_id, type,
+                     red_reason, minute)
+                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    match_id,
+                    event["team_id"],
+                    event["player_id"],
+                    event["assist_player_id"],
+                    event["type"],
+                    event["red_reason"],
+                    event["minute"],
+                ),
+            )
+
+    info = _on_field_info(conn, match_id)
+    home_on = info.get(home_id, {}).get("on_field", 0)
+    away_on = info.get(away_id, {}).get("on_field", 0)
+    if home_on < 7 or away_on < 7:
+        if home_on < 7 and away_on < 7:
+            winner_id = None
+        elif home_on < 7:
+            winner_id = away_id
+        else:
+            winner_id = home_id
+        _set_under_min_award(conn, match, winner_id)
+    else:
+        _refresh_score(conn, match_id)
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE matches
+                SET status = 'finished', award_reason = NULL, played_at = NOW()
+                WHERE id = %s
+                """,
+                (match_id,),
+            )
+    return _simulation_summary(conn, match_id)
+
+
+def _simulation_message(result):
+    if result["status"] == "finished":
+        return (
+            f"Partido simulado: {result['home_goals']}-{result['away_goals']}. "
+            "Elo y clasificación actualizados."
+        )
+    if result.get("award_reason") == "under_min":
+        return "Partido simulado y adjudicado 3-0 por bajar de 7 jugadores."
+    return "Partido simulado y adjudicado 3-0 por incomparecencia."
 
 
 def _validate_saved_lineup(conn, match, team_id, available):
@@ -926,6 +1307,9 @@ def league_detail(league_id):
 
     rounds = _league_calendar_rounds(teams, matches)
     standings = compute_standings(teams, matches)
+    pending_matches = sum(
+        1 for match in matches if match["status"] in ("scheduled", "live")
+    )
     target = league.get("team_target")
     missing_teams = max(0, int(target) - len(teams)) if target is not None else 0
     my_team = None
@@ -947,6 +1331,7 @@ def league_detail(league_id):
         standings=standings,
         missing_teams=missing_teams,
         my_team=my_team,
+        pending_matches=pending_matches,
     )
 
 
@@ -1074,26 +1459,31 @@ def league_complete(league_id):
 
             team_names = generate_team_names(existing_names, missing)
             for team_name in team_names:
+                team_elo = random_team_elo()
                 cur.execute(
                     """
-                    INSERT INTO teams (league_id, user_id, name, elo, enrolled)
-                    VALUES (%s, NULL, %s, 1500, 1)
+                    INSERT INTO teams
+                        (league_id, user_id, name, elo, initial_elo, enrolled)
+                    VALUES (%s, NULL, %s, %s, %s, 1)
                     """,
-                    (league_id, team_name),
+                    (league_id, team_name, team_elo, team_elo),
                 )
                 team_id = cur.lastrowid
                 for player in generate_missing_players([]):
+                    player_elo = random_player_elo()
                     cur.execute(
                         """
                         INSERT INTO players
-                            (team_id, name, number, is_goalkeeper, active, elo)
-                        VALUES (%s, %s, %s, %s, 1, 1500)
+                            (team_id, name, number, is_goalkeeper, active, elo, initial_elo)
+                        VALUES (%s, %s, %s, %s, 1, %s, %s)
                         """,
                         (
                             team_id,
                             player["name"],
                             player["number"],
                             player["is_goalkeeper"],
+                            player_elo,
+                            player_elo,
                         ),
                     )
         conn.commit()
@@ -1147,7 +1537,7 @@ def league_start(league_id):
                 goalkeepers = int(counts["goalkeepers"])
                 eligible = 13 <= total <= 25 and 1 <= goalkeepers <= 3
                 cur.execute(
-                    "UPDATE teams SET enrolled = %s, elo = 1500 WHERE id = %s",
+                    "UPDATE teams SET enrolled = %s WHERE id = %s",
                     (1 if eligible else 0, team["id"]),
                 )
                 if eligible:
@@ -1190,15 +1580,6 @@ def league_start(league_id):
                 """,
                 (league_id,),
             )
-            cur.execute(
-                """
-                UPDATE players p
-                JOIN teams t ON t.id = p.team_id
-                SET p.elo = 1500
-                WHERE t.league_id = %s
-                """,
-                (league_id,),
-            )
         conn.commit()
     except Exception:
         if conn:
@@ -1224,26 +1605,9 @@ def league_reset(league_id):
         conn = get_db()
         with conn.cursor() as cur:
             _league_or_404(cur, league_id)
-            cur.execute(
-                """
-                SELECT p.id
-                FROM players p
-                JOIN teams t ON t.id = p.team_id
-                WHERE t.league_id = %s
-                UNION
-                SELECT ml.player_id
-                FROM match_lineups ml
-                JOIN matches m ON m.id = ml.match_id
-                WHERE m.league_id = %s
-                """,
-                (league_id, league_id),
-            )
-            player_ids = [int(row["id"]) for row in cur.fetchall()]
-            for pid in player_ids:
-                cur.execute("UPDATE players SET elo = 1500 WHERE id = %s", (pid,))
             cur.execute("DELETE FROM matches WHERE league_id = %s", (league_id,))
             cur.execute(
-                "UPDATE teams SET enrolled = 1, elo = 1500 WHERE league_id = %s",
+                "UPDATE teams SET enrolled = 1 WHERE league_id = %s",
                 (league_id,),
             )
             cur.execute(
@@ -1265,7 +1629,7 @@ def league_reset(league_id):
             conn.close()
 
     flash(
-        "Liga reiniciada: calendario y Elo a cero. Los equipos excluidos vuelven a estar disponibles.",
+        "Liga reiniciada: calendario eliminado y Elo inicial conservado. Los equipos excluidos vuelven a estar disponibles.",
         "success",
     )
     return redirect(url_for("league_detail", league_id=league_id))
@@ -1301,6 +1665,7 @@ def league_finish(league_id):
                 "UPDATE leagues SET status = 'finished', finished_at = NOW() WHERE id = %s",
                 (league_id,),
             )
+        archive_id = _archive_league(conn, league_id)
         conn.commit()
     except Exception:
         if conn:
@@ -1311,8 +1676,216 @@ def league_finish(league_id):
         if conn:
             conn.close()
 
-    flash("Liga finalizada.", "success")
+    flash(
+        f"Liga finalizada y guardada en el historial (#{archive_id}).",
+        "success",
+    )
     return redirect(url_for("league_detail", league_id=league_id))
+
+
+@app.post("/ligas/<int:league_id>/aleatorizar-elo")
+@admin_required
+def league_randomize_elo(league_id):
+    conn = None
+    try:
+        conn = get_db()
+        with conn.cursor() as cur:
+            _league_or_404(cur, league_id)
+            cur.execute(
+                "SELECT status FROM leagues WHERE id = %s FOR UPDATE", (league_id,)
+            )
+            league = cur.fetchone()
+            if league["status"] != "draft":
+                flash(
+                    "Solo se puede aleatorizar el Elo en una liga en borrador.",
+                    "error",
+                )
+                return redirect(url_for("league_detail", league_id=league_id))
+
+            cur.execute("SELECT id FROM teams WHERE league_id = %s", (league_id,))
+            team_ids = [int(row["id"]) for row in cur.fetchall()]
+            for team_id in team_ids:
+                elo_value = random_team_elo()
+                cur.execute(
+                    """
+                    UPDATE teams
+                    SET elo = %s, initial_elo = %s
+                    WHERE id = %s
+                    """,
+                    (elo_value, elo_value, team_id),
+                )
+
+            cur.execute(
+                """
+                SELECT p.id
+                FROM players p
+                JOIN teams t ON t.id = p.team_id
+                WHERE t.league_id = %s AND p.active = 1
+                """,
+                (league_id,),
+            )
+            player_ids = [int(row["id"]) for row in cur.fetchall()]
+            for player_id in player_ids:
+                elo_value = random_player_elo()
+                cur.execute(
+                    """
+                    UPDATE players
+                    SET elo = %s, initial_elo = %s
+                    WHERE id = %s
+                    """,
+                    (elo_value, elo_value, player_id),
+                )
+        conn.commit()
+    except Exception:
+        if conn:
+            conn.rollback()
+        flash("No se pudo aleatorizar el Elo.", "error")
+        return redirect(url_for("league_detail", league_id=league_id))
+    finally:
+        if conn:
+            conn.close()
+
+    flash(
+        f"Elo aleatorizado: {len(team_ids)} equipo(s) y {len(player_ids)} jugador(es) activo(s).",
+        "success",
+    )
+    return redirect(url_for("league_detail", league_id=league_id))
+
+
+@app.post("/ligas/<int:league_id>/simular")
+@admin_required
+def league_simulate(league_id):
+    conn = None
+    try:
+        conn = get_db()
+        with conn.cursor() as cur:
+            _league_or_404(cur, league_id)
+            cur.execute(
+                "SELECT status FROM leagues WHERE id = %s FOR UPDATE", (league_id,)
+            )
+            league = cur.fetchone()
+            if league["status"] != "active":
+                flash("Solo se puede simular una liga activa.", "error")
+                return redirect(url_for("league_detail", league_id=league_id))
+            cur.execute(
+                """
+                SELECT id FROM matches
+                WHERE league_id = %s AND status IN ('scheduled', 'live')
+                ORDER BY round_number, match_order, id
+                """,
+                (league_id,),
+            )
+            match_ids = [int(row["id"]) for row in cur.fetchall()]
+
+        if not match_ids:
+            flash("No hay partidos pendientes por simular.", "error")
+            return redirect(url_for("league_detail", league_id=league_id))
+
+        rng = random.Random()
+        awarded_count = 0
+        for match_id in match_ids:
+            with conn.cursor() as cur:
+                match = _match_or_404(cur, match_id)
+            result = _simulate_match_in_transaction(conn, match, rng)
+            if result["status"] == "awarded":
+                awarded_count += 1
+
+        _recalculate_elo(conn, league_id)
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE leagues SET status = 'finished', finished_at = NOW() WHERE id = %s",
+                (league_id,),
+            )
+        archive_id = _archive_league(conn, league_id)
+        conn.commit()
+    except Exception:
+        if conn:
+            conn.rollback()
+        flash("No se pudo simular la temporada.", "error")
+        return redirect(url_for("league_detail", league_id=league_id))
+    finally:
+        if conn:
+            conn.close()
+
+    flash(
+        f"Temporada simulada: {len(match_ids)} partido(s), "
+        f"{awarded_count} adjudicado(s). Liga finalizada y guardada en el historial "
+        f"(#{archive_id}).",
+        "success",
+    )
+    return redirect(url_for("history_detail", archive_id=archive_id))
+
+
+@app.post("/partidos/<int:match_id>/simular")
+@admin_required
+def match_simulate(match_id):
+    conn = None
+    try:
+        conn = get_db()
+        with conn.cursor() as cur:
+            match = _match_or_404(cur, match_id)
+            cur.execute(
+                "SELECT status FROM leagues WHERE id = %s FOR UPDATE",
+                (match["league_id"],),
+            )
+            league = cur.fetchone()
+            if not league or league["status"] != "active":
+                flash("La liga no está activa.", "error")
+                return redirect(url_for("match_detail", match_id=match_id))
+            if match["status"] not in ("scheduled", "live"):
+                flash("Solo se puede simular un partido pendiente o en juego.", "error")
+                return redirect(url_for("match_detail", match_id=match_id))
+
+        result = _simulate_match_in_transaction(conn, match, random.Random())
+        _recalculate_elo(conn, match["league_id"])
+        conn.commit()
+    except Exception:
+        if conn:
+            conn.rollback()
+        flash("No se pudo simular el partido.", "error")
+        return redirect(url_for("match_detail", match_id=match_id))
+    finally:
+        if conn:
+            conn.close()
+
+    flash(_simulation_message(result), "success")
+    return redirect(url_for("match_detail", match_id=match_id))
+
+
+@app.get("/historial")
+def history_list():
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, source_league_id, league_name, champion_name,
+                       team_count, archived_at
+                FROM season_archives
+                ORDER BY archived_at DESC, id DESC
+                """
+            )
+            archives = cur.fetchall()
+    finally:
+        conn.close()
+    return render_template("history_list.html", archives=archives)
+
+
+@app.get("/historial/<int:archive_id>")
+def history_detail(archive_id):
+    conn = get_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT * FROM season_archives WHERE id = %s", (archive_id,))
+            archive = cur.fetchone()
+    finally:
+        conn.close()
+    if not archive:
+        abort(404)
+    snapshot = json.loads(archive["snapshot"])
+    return render_template(
+        "history_detail.html", archive=archive, snapshot=snapshot
+    )
 
 
 @app.get("/ligas/<int:league_id>/sanciones")
@@ -1420,12 +1993,14 @@ def team_new(league_id):
                         flash("El entrenador seleccionado no existe.", "error")
                         return redirect(url_for("team_new", league_id=league_id))
                 try:
+                    team_elo = random_team_elo()
                     cur.execute(
                         """
-                        INSERT INTO teams (league_id, user_id, name, elo, enrolled)
-                        VALUES (%s, %s, %s, 1500, 1)
+                        INSERT INTO teams
+                            (league_id, user_id, name, elo, initial_elo, enrolled)
+                        VALUES (%s, %s, %s, %s, %s, 1)
                         """,
-                        (league_id, coach_id, name),
+                        (league_id, coach_id, name, team_elo, team_elo),
                     )
                     team_id = cur.lastrowid
                 except pymysql.err.IntegrityError:
@@ -1631,13 +2206,21 @@ def player_add(team_id):
                 return redirect(url_for("team_detail", team_id=team_id))
 
             try:
+                player_elo = random_player_elo()
                 cur.execute(
                     """
                     INSERT INTO players
-                        (team_id, name, number, is_goalkeeper, active, elo)
-                    VALUES (%s, %s, %s, %s, 1, 1500)
+                        (team_id, name, number, is_goalkeeper, active, elo, initial_elo)
+                    VALUES (%s, %s, %s, %s, 1, %s, %s)
                     """,
-                    (team_id, name, number, 1 if is_goalkeeper else 0),
+                    (
+                        team_id,
+                        name,
+                        number,
+                        1 if is_goalkeeper else 0,
+                        player_elo,
+                        player_elo,
+                    ),
                 )
                 conn.commit()
             except pymysql.err.IntegrityError:
@@ -1796,17 +2379,20 @@ def team_generate(team_id):
                 )
                 return redirect(url_for("team_detail", team_id=team_id))
             for player in new_players:
+                player_elo = random_player_elo()
                 cur.execute(
                     """
                     INSERT INTO players
-                        (team_id, name, number, is_goalkeeper, active, elo)
-                    VALUES (%s, %s, %s, %s, 1, 1500)
+                        (team_id, name, number, is_goalkeeper, active, elo, initial_elo)
+                    VALUES (%s, %s, %s, %s, 1, %s, %s)
                     """,
                     (
                         team_id,
                         player["name"],
                         player["number"],
                         player["is_goalkeeper"],
+                        player_elo,
+                        player_elo,
                     ),
                 )
         conn.commit()

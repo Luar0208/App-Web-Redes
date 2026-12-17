@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+
+{% block title %}Historial de temporadas{% endblock %}
+{% block heading %}Historial de temporadas{% endblock %}
+
+{% block content %}
+<p class="hint">Temporadas finalizadas guardadas de forma permanente. Se conservan aunque se reinicie o elimine la liga original.</p>
+
+{% if archives %}
+<div class="table-wrap">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Temporada</th>
+                <th>Campeón</th>
+                <th>Equipos</th>
+                <th>Archivada</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for archive in archives %}
+            <tr>
+                <td>{{ archive.league_name }}</td>
+                <td>{{ archive.champion_name or '—' }}</td>
+                <td>{{ archive.team_count }}</td>
+                <td>{{ archive.archived_at }}</td>
+                <td><a class="button button-secondary" href="{{ url_for('history_detail', archive_id=archive.id) }}">Ver detalle</a></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<p class="hint">Todavía no hay temporadas archivadas.</p>
+{% endif %}
+
+<p class="hint"><a href="{{ url_for('leagues') }}">Volver a las ligas</a></p>
+{% endblock %}

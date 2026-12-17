@@ -475,7 +475,8 @@ a.list-item:hover {
     margin-top: 0;
 }
 
-.match-item a {
+.match-item a,
+.match-item summary {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
@@ -488,9 +489,18 @@ a.list-item:hover {
     border: 1px solid #e2e8f0;
 }
 
-.match-item a:hover {
+.match-item summary {
+    cursor: pointer;
+}
+
+.match-item a:hover,
+.match-item summary:hover {
     border-color: #15803d;
     background: #f1f8f3;
+}
+
+.match-item details[open] summary {
+    margin-bottom: 0.6rem;
 }
 
 .match-teams {

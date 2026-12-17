@@ -12,6 +12,7 @@
             <a class="brand" href="{{ url_for('leagues') }}">Liga de Fútbol</a>
             <nav class="nav">
                 <a href="{{ url_for('leagues') }}">Ligas</a>
+                <a href="{{ url_for('history_list') }}">Historial</a>
                 {% if current_user %}
                     <a href="{{ url_for('panel') }}">Mis equipos</a>
                     {% if is_admin %}

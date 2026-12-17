@@ -17,9 +17,11 @@ Incluye registro/login, un **admin global**, entrenadores por equipo y usuarios 
 solo lectura; equipos sin dueño, objetivo de equipos por liga con autocompletado de
 la liga, plantillas con dorsales y límites, calendario doble vuelta, partidos con
 alineaciones (también autocompletables), eventos, sanciones, clasificación, Elo y
-predicción local. Los datos se guardan en **MySQL de Alwaysdata**. La app se sirve
-bajo el prefijo de URL `/raul` mediante un middleware WSGI propio y se despliega
-automáticamente al hacer `git push` a la rama `develop`.
+predicción local. Incluye simulación de partidos/temporada, Elo inicial aleatorio y
+un historial permanente de temporadas finalizadas. Los datos se guardan en **MySQL
+de Alwaysdata**. La app se sirve bajo el prefijo de URL `/raul` mediante un
+middleware WSGI propio y se despliega automáticamente al hacer `git push` a la rama
+`develop`.
 
 ## Plan acordado (2026-12-17) — implementado
 
@@ -88,21 +90,41 @@ como referencia de las decisiones y reglas acordadas.
 
 ### Elo y predicción
 
-- Elo de equipo (inicial 1500, K=24, localía 60) y de jugador (inicial 1500,
-  K=16, resultado + goles/asistencias). Recálculo completo tras editar resultados,
-  alineaciones o eventos.
+- Elo de equipo (K=24, localía 60) y de jugador (K=16, resultado + goles/asistencias).
+  El cálculo parte de `initial_elo` (no de 1500 fijo); recálculo completo tras
+  editar resultados, alineaciones, eventos o simular.
+- Elo inicial aleatorio al crear: equipo 1450–1550 (±50) y jugador 1400–1600
+  (±100), redondeado a 2 decimales. Iniciar/reiniciar liga conserva los valores; el
+  admin no edita Elo manualmente.
+- En borrador, **Aleatorizar Elo** (`POST /ligas/<id>/aleatorizar-elo`) regenera
+  `elo` e `initial_elo` de todos los equipos y de los jugadores activos de la liga.
 - Los 3-0 administrativos (incomparecencia o menos de 7) no cuentan para Elo.
-- Predicción local al vuelo: Elo + Poisson (probabilidades y marcador probable);
-  excluye partidos `awarded`; sin guardar snapshots.
+- Predicción local al vuelo: Elo + Poisson con ventaja de localía 30 (el recálculo
+  de Elo mantiene 60); probabilidades y marcador probable; excluye `awarded`; sin
+  guardar snapshots de predicción.
+- **Simulación** (admin, POST y CSRF): `match` simulable en `scheduled` (reutiliza
+  alineación válida o autocompleta) o `live` (borra alineaciones/eventos y reinicia
+  desde cero); `league` simulable solo `active`, simula todos los pendientes en
+  orden, recalcula Elo una vez, finaliza y archiva. Marcador Elo+Poisson con localía
+  30; eventos de goles/asistencias/amarillas/rojas; baja de 7 adjudica 3-0
+  conservando eventos; incomparecencia al inicio adjudica 3-0. Temporada y partido
+  son transaccionales con rollback completo si falla algo.
+- **Historial permanente**: tabla `season_archives` con snapshot JSON (liga,
+  clasificación, equipos y Elo, jugadores y Elo, sanciones, calendario,
+  alineaciones y eventos). Se archiva al finalizar liga o simular temporada y
+  sobrevive a reinicio/eliminación de la liga original (`source_league_id` con
+  `ON DELETE SET NULL`). Vistas públicas de solo lectura `/historial` y
+  `/historial/<id>`.
 
 ### Modelo de datos objetivo
 
 - `users`: añadir `role` (`user`/`admin`).
 - `leagues`: añadir `status` (`draft`/`active`/`finished`), `team_target` opcional,
   `started_at`, `finished_at`.
-- `teams`: `user_id` = entrenador opcional (`NULL` = sin dueño); añadir `elo`,
-  `enrolled`; FK a `users` con `ON DELETE SET NULL`.
-- `players`: `team_id` nullable; añadir `elo`, `is_goalkeeper`, `active`, `left_at`.
+- `teams`: `user_id` = entrenador opcional (`NULL` = sin dueño); `elo`,
+  `initial_elo`, `enrolled`; FK a `users` con `ON DELETE SET NULL`.
+- `players`: `team_id` nullable; `elo`, `initial_elo`, `is_goalkeeper`, `active`,
+  `left_at`.
 - `matches`: nueva; `league_id`, `round_number`, `match_order`, `home_team_id`,
   `away_team_id`, `home_goals`, `away_goals`, `status`, `award_reason`,
   `started_at`, `played_at`.
@@ -110,6 +132,8 @@ como referencia de las decisiones y reglas acordadas.
   `is_captain`; 7–11 por equipo, 1 portero y 1 capitán.
 - `match_events`: nueva; `match_id`, `team_id`, `player_id`, `assist_player_id`,
   `type` (`goal`/`yellow_card`/`red_card`), `red_reason`, `minute`.
+- `season_archives`: nueva; `source_league_id` nullable (`ON DELETE SET NULL`),
+  `league_name`, `champion_name`, `team_count`, `archived_at`, `snapshot LONGTEXT`.
 - Sanciones calculadas desde eventos; sin tabla de predicciones.
 
 ### Rutas/permisos previstos
@@ -191,6 +215,8 @@ App-Web-Redes/
 │   ├── player_detail.html
 │   ├── match_detail.html
 │   ├── match_lineup.html
+│   ├── history_list.html
+│   ├── history_detail.html
 │   ├── admin_dashboard.html
 │   └── admin_users.html
 ├── tests/
@@ -206,8 +232,8 @@ App-Web-Redes/
   Un equipo sin dueño (`user_id NULL`) solo lo gestiona un admin.
 - Admin: CRUD de ligas, equipos, jugadores, usuarios y roles; asignar entrenador u
   omitirlo; fijar objetivo de equipos y usar **Completar liga**; iniciar/reiniciar/
-  finalizar liga; gestionar alineaciones, autocompletado, capitanes, eventos y
-  sanciones.
+  finalizar liga; aleatorizar Elo en borrador; simular partido o temporada; gestionar
+  alineaciones, autocompletado, capitanes, eventos y sanciones.
 - Entrenador: ve su equipo y añade/modifica/quita jugadores de su plantilla.
 - Equipos: entrenador opcional; sin dueño conservan plantilla, historial, Elo y
   partidos; al eliminar un usuario sus equipos pasan a estar sin dueño.
@@ -231,8 +257,19 @@ App-Web-Redes/
   expulsión; borrado de eventos con recálculo.
 - Sanciones acumulativas: 5 amarillas, doble amarilla, roja directa y roja + 5.ª
   amarilla; se cumplen en el siguiente partido contable del equipo.
-- Clasificación (3/1/0), Elo de equipo y jugador con recálculo, y predicción local
-  Elo + Poisson al vuelo (sin guardar snapshots; excluye partidos adjudicados).
+- Clasificación (3/1/0), Elo de equipo y jugador con recálculo desde `initial_elo`,
+  y predicción local Elo + Poisson con localía 30 al vuelo (sin guardar snapshots;
+  excluye partidos adjudicados).
+- Elo inicial aleatorio: equipos 1450–1550 y jugadores 1400–1600 al crearse
+  (manual, generador o **Completar liga**); iniciar/reiniciar conserva Elo; botón
+  **Aleatorizar Elo** en borrador para todos los equipos y jugadores activos.
+- Simulación admin de partido (`scheduled` reutiliza alineaciones válidas o
+  autocompleta; `live` reinicia desde cero) y de temporada activa (todos los
+  pendientes, Elo una vez, finaliza y archiva); usa Elo+Poisson con localía 30 y
+  genera alineaciones, goles, asistencias y tarjetas.
+- Historial permanente de temporadas finalizadas en `/historial` y
+  `/historial/<id>` (snapshot JSON completo); sobrevive a reiniciar o eliminar la
+  liga original.
 - Historial de jugadores dados de baja: `team_id NULL`, `active=0`, `left_at`; se
   conservan estadísticas y Elo y el dorsal queda libre.
 - Panel "Mis equipos", administración de usuarios y roles, y primer admin por CLI.
@@ -241,10 +278,10 @@ App-Web-Redes/
 
 - `users(id, username UNIQUE, password_hash, role, created_at)`
 - `leagues(id, name, created_by → users.id, status, team_target NULL, started_at, finished_at, created_at)`
-- `teams(id, league_id → leagues.id, user_id → users.id NULL, name, elo, enrolled, created_at)`
+- `teams(id, league_id → leagues.id, user_id → users.id NULL, name, elo, initial_elo, enrolled, created_at)`
   - `UNIQUE(league_id, name)` y `UNIQUE(league_id, user_id)`; varios `NULL` permitidos.
   - `user_id` con `ON DELETE SET NULL`: al borrar un entrenador el equipo queda sin dueño.
-- `players(id, team_id → teams.id NULL, name, number, elo, is_goalkeeper, active, left_at, created_at)`
+- `players(id, team_id → teams.id NULL, name, number, elo, initial_elo, is_goalkeeper, active, left_at, created_at)`
   - `UNIQUE(team_id, number)`; `team_id` con `ON DELETE SET NULL`.
 - `matches(id, league_id, round_number, match_order, home_team_id, away_team_id, home_goals, away_goals, status, award_reason, started_at, played_at, created_at)`
   - `status`: `scheduled`/`live`/`finished`/`awarded`; `award_reason`: `no_show`/`under_min`.
@@ -252,6 +289,8 @@ App-Web-Redes/
   - `UNIQUE(match_id, player_id)`.
 - `match_events(id, match_id, team_id, player_id, assist_player_id, type, red_reason, minute, created_at)`
   - `type`: `goal`/`yellow_card`/`red_card`; `red_reason`: `direct`/`second_yellow`.
+- `season_archives(id, source_league_id NULL, league_name, champion_name, team_count, archived_at, snapshot LONGTEXT)`
+  - `source_league_id` con `ON DELETE SET NULL`; instantánea JSON permanente.
 - `fk_league_user` con `ON DELETE CASCADE`; `fk_team_user` con `ON DELETE SET NULL`;
   borrado de liga/partido en cascada hacia alineaciones y eventos.
 - `init_db()` crea tablas con `CREATE TABLE IF NOT EXISTS` y aplica migraciones
@@ -273,10 +312,15 @@ App-Web-Redes/
 | GET/POST | `/ligas/<id>/editar` | Editar liga y objetivo en borrador (admin) |
 | POST | `/ligas/<id>/completar` | Crear equipos faltantes hasta el objetivo (admin) |
 | POST | `/ligas/<id>/eliminar` | Eliminar liga (admin) |
-| POST | `/ligas/<id>/iniciar` | Iniciar liga y generar calendario (admin) |
-| POST | `/ligas/<id>/reiniciar` | Reiniciar liga (admin) |
-| POST | `/ligas/<id>/finalizar` | Finalizar liga (admin) |
+| POST | `/ligas/<id>/iniciar` | Iniciar liga sin sobrescribir Elo (admin) |
+| POST | `/ligas/<id>/reiniciar` | Reiniciar liga conservando Elo (admin) |
+| POST | `/ligas/<id>/finalizar` | Finalizar liga y archivarla (admin) |
+| POST | `/ligas/<id>/aleatorizar-elo` | Aleatorizar Elo de equipos y jugadores activos en borrador (admin) |
+| POST | `/ligas/<id>/simular` | Simular pendientes, finalizar y archivar (admin) |
+| POST | `/ligas/<id>/eliminar` | Eliminar liga (conserva archivo histórico; admin) |
 | GET | `/ligas/<id>/sanciones` | Tabla de sanciones |
+| GET | `/historial` | Listado de temporadas archivadas |
+| GET | `/historial/<id>` | Detalle de solo lectura de una temporada |
 | GET/POST | `/ligas/<id>/equipo/nuevo` | Crear equipo con entrenador opcional (admin) |
 | GET | `/equipos/<id>` | Detalle del equipo y plantilla |
 | POST | `/equipos/<id>/jugadores` | Añadir jugador (admin/entrenador) |
@@ -294,6 +338,7 @@ App-Web-Redes/
 | GET/POST | `/partidos/<id>/equipo/<tid>/alineacion` | Guardar o autocompletar alineación (admin) |
 | POST | `/partidos/<id>/iniciar` | Iniciar partido (admin) |
 | POST | `/partidos/<id>/finalizar` | Finalizar partido (admin) |
+| POST | `/partidos/<id>/simular` | Simular partido programado o reiniciar y simular uno en juego (admin) |
 | POST | `/partidos/<id>/eventos` | Añadir evento (admin) |
 | POST | `/partidos/<id>/eventos/<eid>/eliminar` | Eliminar evento (admin) |
 
@@ -334,7 +379,21 @@ Con el prefijo activo, todas cuelgan de `/raul` (p. ej. `/raul/ligas`).
   su historial/Elo y libera el dorsal. El generador rellena hasta 25 con 2 porteros
   si hay dorsales disponibles (`generate_missing_players`).
 - **Predicción**: `poisson_prediction` se calcula al vuelo en el detalle del partido
-  y en el calendario solo para partidos `scheduled`; no se persiste.
+  y en el calendario solo para partidos `scheduled`; no se persiste. Usa
+  `PREDICTION_HOME_ADVANTAGE = 30.0`, mientras `HOME_ADVANTAGE = 60.0` se mantiene
+  para `calculate_elo`.
+- **Elo inicial y aleatorización**: `random_team_elo` (±50 sobre 1500) y
+  `random_player_elo` (±100 sobre 1500) se usan en todas las vías de creación;
+  `initial_elo` se rellena con backfill al migrar y `calculate_elo` parte de él.
+  Iniciar/reiniciar ya no asigna 1500; **Aleatorizar Elo** solo actúa en borrador.
+- **Simulación**: `simulate_match_score` y `simulate_match_events` en `football.py`;
+  `_simulate_match_in_transaction` orquesta alineaciones, eventos, bajo mínimo y
+  incomparecencia dentro de la transacción del POST. Partido `live` reinicia desde
+  cero; temporada simula `scheduled`/`live` en orden y recalcula Elo una vez.
+- **Archivo histórico**: `_archive_league` construye el snapshot JSON con
+  `_archive_json_default` (Decimal/datetime) y lo inserta en `season_archives`; se
+  llama al finalizar liga y al finalizar una simulación de temporada en la misma
+  transacción.
 
 ## Variables de entorno
 
@@ -554,7 +613,7 @@ Resultado del despliegue de equipos sin dueño, objetivo y autocompletado (2026-
 - Migración idempotente aplicada con `init_db()`: `leagues.team_target`
   `smallint(5) unsigned NULL`, `teams.user_id` nullable y `fk_team_user` con
   `DELETE_RULE = SET NULL`. Datos conservados (1 liga, 3 equipos, 75 jugadores y
-  3 usuarios); sigue sin haber admin.
+  3 usuarios; comprobaciones posteriores confirman **1 admin y 2 usuarios `user`**).
 - El hook volvió a registrar `ERROR: restart devolvio HTTP 401`; el reinicio se hizo
   manualmente desde el panel de Alwaysdata (SIGHUP a las 22:11:54, worker nuevo
   `3803544`).
@@ -607,6 +666,17 @@ Problemas frecuentes:
 
 ## Decisiones tomadas
 
+- **2026-12-17 — Simulación, Elo aleatorio e historial:** Elo inicial aleatorio al
+  crear equipos (±50) y jugadores (±100) con `initial_elo` persistido; iniciar y
+  reiniciar conservan Elo; **Aleatorizar Elo** solo en borrador para todos los
+  equipos y jugadores activos; sin edición manual de Elo. `calculate_elo` parte de
+  `initial_elo`; localía 30 en predicción/simulación y 60 en recálculo de Elo.
+  Simulación completa y transaccional de partido (programado reutiliza alineaciones
+  válidas; en juego reinicia desde cero) y de temporada activa (pendientes en orden,
+  Elo una vez, finaliza). Historial permanente en `season_archives` con snapshot
+  JSON completo, archivado al finalizar/simular y visible en `/historial`; sobrevive
+  a reinicio/eliminación de la liga. Implementado con 37 pruebas en verde; pendiente
+  de despliegue.
 - **2026-12-17 — Plan funcional cerrado e implementado:** se acuerda y desarrolla
   una liga con admin global, entrenadores y usuarios de solo lectura; plantillas de
   máximo 25 jugadores y 3 porteros; generador de 23 de campo + 2 porteros; dorsales
@@ -667,6 +737,10 @@ Problemas frecuentes:
 
 Resumen; el detalle está en `CHANGELOG.md`.
 
+- **2026-12-17:** simulación de partido/temporada, Elo inicial aleatorio con
+  **Aleatorizar Elo** en borrador, localía 30 en predicción, `initial_elo` y
+  `season_archives` con historial permanente `/historial`; 37 pruebas en verde.
+  Pendiente de backup y despliegue en Alwaysdata.
 - **2026-12-17:** equipos sin dueño, objetivo de equipos 2–64 con **Completar liga**
   (plantillas 23 campo + 2 porteros) y autocompletado de alineaciones por Elo/portero
   real; `teams.user_id` nullable con `ON DELETE SET NULL`; 31 pruebas en verde.
@@ -690,18 +764,22 @@ Resumen; el detalle está en `CHANGELOG.md`.
 
 ## Pendientes / roadmap
 
-Implementación y ampliación desplegadas en Alwaysdata (commits `c998c93` y
-`efa1a18`) con copias previas de la BD, migración verificada y 31 pruebas unitarias
-en verde. Próximos pasos:
+Estado local (2026-12-17): ampliación de simulación, Elo aleatorio e historial
+implementada con 37 pruebas unitarias en verde, pendiente de commit/despliegue. En
+producción están desplegados `c998c93` y `efa1a18` (migración verificada); la BD real
+tiene **1 admin y 2 usuarios `user`** (la documentación antigua decía 3 usuarios y
+ningún admin).
 
-1. Renovar `API_TOKEN` en `~/.deploy.env` para que el hook reinicie sin HTTP 401.
-2. Crear/promocionar el primer admin con `flask --app manage create-admin`
-   (actualmente hay 3 usuarios y ningún admin).
-3. Prueba manual con BD real: liga con 2+ equipos, **Completar liga**, calendario,
-   alineaciones manuales y autocompletadas, eventos, sanción, Elo y predicción.
+Próximos pasos:
+
+1. Commit y push de esta ampliación a `origin/develop` y `deploy/develop`, con
+   backup previo de la BD por las nuevas columnas (`initial_elo`) y la tabla
+   `season_archives`.
+2. Verificar la migración en producción y probar simulación/archivo/historial con
+   datos de prueba (idealmente en transacción con rollback).
+3. Si el hook vuelve a devolver `ERROR: restart devolvio HTTP 401`, renovar
+   `API_TOKEN` en `~/.deploy.env` o reiniciar manualmente desde el panel.
 4. Opcional: adaptación/documentación para PythonAnywhere y `DEFENSA.md`.
-
-Pendiente de decisión: ninguna; el plan está cerrado.
 
 ## Seguridad
 

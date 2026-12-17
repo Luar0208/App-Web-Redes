@@ -3,6 +3,50 @@
 Todos los cambios relevantes de este proyecto se documentan aquí.
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 
+## [2026-12-17] — Simulación, Elo aleatorio e historial de temporadas
+
+### Added
+- Elo inicial aleatorio al crear equipos (1450–1550) y jugadores (1400–1600), con
+  columnas `teams.initial_elo` y `players.initial_elo` (migración con backfill desde
+  el Elo existente).
+- Botón y ruta `POST /ligas/<id>/aleatorizar-elo` (solo admin y liga en borrador)
+  para regenerar Elo actual e inicial de todos los equipos y jugadores activos.
+- Simulación pura Elo+Poisson en `football.py` para marcador y eventos (goles,
+  asistencias, amarillas, rojas directas y doble amarilla), con parada al bajar de
+  7 jugadores.
+- `POST /partidos/<id>/simular` (admin): simula un partido programado reutilizando
+  alineaciones válidas o autocompletando; si está en juego reinicia desde cero.
+- `POST /ligas/<id>/simular` (admin): simula todos los pendientes en orden de
+  calendario, recalcula Elo una vez, finaliza la liga y la archiva en una única
+  transacción con rollback completo.
+- Tabla `season_archives` con instantánea JSON completa (liga, clasificación,
+  equipos y Elo inicial/final, jugadores y Elo, sanciones, calendario, alineaciones
+  y eventos). Archivado automático al finalizar o simular una temporada, permanente
+  ante reinicio o eliminación de la liga original (`source_league_id ON DELETE SET
+  NULL`).
+- Vistas públicas de solo lectura `GET /historial` y `GET /historial/<id>` con
+  plantillas `history_list.html` y `history_detail.html` y enlace en navegación.
+- Botones **Simular partido**, **Simular desde cero**, **Simular temporada** y
+  **Aleatorizar Elo** con confirmación y CSRF.
+- 6 pruebas unitarias nuevas (37 en total): rangos y determinismo del Elo aleatorio,
+  bases iniciales en `calculate_elo`, localía 30 en predicción, marcador y eventos
+  simulados, y parada al bajar de 7.
+
+### Changed
+- `calculate_elo` parte de `initial_elo` en lugar de 1500 fijo; el recálculo de Elo
+  mantiene la ventaja de localía de 60.
+- `poisson_prediction` y la simulación usan
+  `PREDICTION_HOME_ADVANTAGE = 30.0`.
+- Iniciar o reiniciar la liga ya no sobrescribe el Elo con 1500; se conservan los
+  valores. La creación de equipos/jugadores (manual, generador y **Completar liga**)
+  asigna Elo aleatorio actual e inicial. El admin sigue sin poder editar Elo a mano.
+- `README.md`, `context.md` y estilos de historial actualizados.
+
+### Deployment
+- Pendiente de desplegar en Alwaysdata; requiere backup previo por las nuevas
+  columnas y tabla `season_archives`. Renovar antes `API_TOKEN` de `~/.deploy.env`
+  para evitar el HTTP 401 del hook.
+
 ## [2026-12-17] — Equipos sin dueño, objetivo y autocompletado
 
 ### Added

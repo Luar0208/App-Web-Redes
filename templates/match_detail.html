@@ -71,8 +71,18 @@
                 <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
                 <button type="submit">Iniciar partido</button>
             </form>
+            <form class="inline-form" action="{{ url_for('match_simulate', match_id=match.id) }}" method="POST" onsubmit="return confirm('¿Simular este partido? Se reutilizará la alineación guardada si es válida (si no, se autocompletará), se generarán eventos, marcador y Elo, y el partido quedará finalizado.');">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                <button type="submit">Simular partido</button>
+            </form>
         {% endif %}
         {% if match.status == 'live' %}
+            {% if match.league_status == 'active' %}
+            <form class="inline-form" action="{{ url_for('match_simulate', match_id=match.id) }}" method="POST" onsubmit="return confirm('¿Simular este partido desde cero? Se descartarán las alineaciones y eventos actuales, y se generará un resultado completo.');">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn-warning">Simular desde cero</button>
+            </form>
+            {% endif %}
             <form class="inline-form" action="{{ url_for('match_finish', match_id=match.id) }}" method="POST" onsubmit="return confirm('¿Finalizar el partido?');">
                 <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
                 <button type="submit">Finalizar partido</button>
@@ -80,7 +90,9 @@
         {% endif %}
     </div>
     {% if match.status == 'scheduled' %}
-        <p class="muted">Antes de iniciar, guarda la alineación de ambos equipos. Si hay 11 o más disponibles se alinean exactamente 11 (10 de campo + 1 portero designado); si hay 7–10, todos.</p>
+        <p class="muted">Antes de iniciar, guarda la alineación de ambos equipos. Si hay 11 o más disponibles se alinean exactamente 11 (10 de campo + 1 portero designado); si hay 7–10, todos. La simulación reutiliza alineaciones válidas y autocompleta las que falten.</p>
+    {% elif match.status == 'live' %}
+        <p class="muted">Simular desde cero descarta las alineaciones y eventos actuales de este partido y genera un resultado completo; el resto de la liga no cambia.</p>
     {% endif %}
 </section>
 {% endif %}

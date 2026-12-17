@@ -1,0 +1,264 @@
+{% extends "base.html" %}
+
+{% block title %}Historial — {{ archive.league_name }}{% endblock %}
+{% block heading %}Historial — {{ archive.league_name }}{% endblock %}
+
+{% block content %}
+<p class="muted">
+    Archivada: {{ archive.archived_at }}
+    {% if snapshot.league.creator %} · Creada por {{ snapshot.league.creator }}{% endif %}
+    {% if snapshot.league.started_at %} · Inicio: {{ snapshot.league.started_at }}{% endif %}
+    {% if snapshot.league.finished_at %} · Fin: {{ snapshot.league.finished_at }}{% endif %}
+    {% if archive.source_league_id %} · <a href="{{ url_for('league_detail', league_id=archive.source_league_id) }}">Liga original</a>{% endif %}
+</p>
+<p class="notice">Instantánea permanente de solo lectura. No se modifica al reiniciar o eliminar la liga original.</p>
+
+{% if snapshot.standings %}
+<h2>Clasificación final</h2>
+<p class="muted">Campeón: <strong>{{ archive.champion_name }}</strong></p>
+<div class="table-wrap">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>#</th>
+                <th>Equipo</th>
+                <th>PJ</th>
+                <th>G</th>
+                <th>E</th>
+                <th>P</th>
+                <th>GF</th>
+                <th>GC</th>
+                <th>DG</th>
+                <th>Pts</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in snapshot.standings %}
+            <tr>
+                <td>{{ loop.index }}</td>
+                <td>{{ row.name }}</td>
+                <td>{{ row.played }}</td>
+                <td>{{ row.won }}</td>
+                <td>{{ row.drawn }}</td>
+                <td>{{ row.lost }}</td>
+                <td>{{ row.goals_for }}</td>
+                <td>{{ row.goals_against }}</td>
+                <td>{{ row.goal_difference }}</td>
+                <td><strong>{{ row.points }}</strong></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
+<h2>Equipos y Elo</h2>
+{% if snapshot.teams %}
+<div class="table-wrap">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Equipo</th>
+                <th>Entrenador</th>
+                <th>Elo inicial</th>
+                <th>Elo final</th>
+                <th>Estado</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for team in snapshot.teams %}
+            <tr>
+                <td>{{ team.name }}</td>
+                <td>{{ team.username if team.username else 'Sin dueño' }}</td>
+                <td>{{ team.initial_elo }}</td>
+                <td>{{ team.elo }}</td>
+                <td>
+                    {% if team.enrolled %}
+                        <span class="badge badge-active">inscrito</span>
+                    {% else %}
+                        <span class="badge badge-excluded">excluido</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<p class="hint">Sin equipos en la instantánea.</p>
+{% endif %}
+
+<h2>Jugadores y Elo</h2>
+{% if snapshot.players %}
+<div class="table-wrap">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Equipo</th>
+                <th>Dorsal</th>
+                <th>Jugador</th>
+                <th>Posición</th>
+                <th>Elo inicial</th>
+                <th>Elo final</th>
+                <th>Estado</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for player in snapshot.players %}
+            <tr>
+                <td>{{ player.team_name or 'Sin equipo' }}</td>
+                <td>{{ player.number }}</td>
+                <td>{{ player.name }}</td>
+                <td>{% if player.is_goalkeeper %}Portero{% else %}Campo{% endif %}</td>
+                <td>{{ player.initial_elo }}</td>
+                <td>{{ player.elo }}</td>
+                <td>
+                    {% if player.active %}
+                        <span class="badge badge-active">activo</span>
+                    {% else %}
+                        <span class="badge badge-excluded">baja</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<p class="hint">Sin jugadores en la instantánea.</p>
+{% endif %}
+
+<h2>Sanciones</h2>
+{% if snapshot.discipline %}
+<div class="table-wrap">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Equipo</th>
+                <th>Jugador</th>
+                <th>Dorsal</th>
+                <th>Amarillas</th>
+                <th>Rojas</th>
+                <th>Doble amarilla</th>
+                <th>Sanciones</th>
+                <th>Pendiente</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in snapshot.discipline %}
+            <tr>
+                <td>{{ row.team_name }}</td>
+                <td>{{ row.player_name }}</td>
+                <td>{{ row.number }}</td>
+                <td>{{ row.yellow_count }}/5</td>
+                <td>{{ row.red_cards }}</td>
+                <td>{{ row.second_yellows }}</td>
+                <td>{{ row.bans_total }}</td>
+                <td>{{ row.remaining_ban }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<p class="hint">Sin sanciones en la instantánea.</p>
+{% endif %}
+
+<h2>Calendario y resultados</h2>
+{% if snapshot.rounds %}
+    {% for round in snapshot.rounds %}
+    <section class="round">
+        <h3>Jornada {{ round.round_number }}</h3>
+        <ul class="match-list">
+            {% for match in round.matches %}
+            <li class="match-item">
+                <details>
+                    <summary>
+                        <span class="match-teams">{{ match.home_name }} vs {{ match.away_name }}</span>
+                        <span class="match-status">
+                            {% if match.home_goals is not none and match.away_goals is not none %}
+                                <strong>{{ match.home_goals }} - {{ match.away_goals }}</strong>
+                            {% endif %}
+                            {% if match.status == 'finished' %}
+                                Finalizado
+                            {% elif match.status == 'awarded' %}
+                                Adjudicado ({% if match.award_reason == 'no_show' %}incomparecencia{% else %}bajo mínimo{% endif %})
+                            {% elif match.status == 'live' %}
+                                En juego
+                            {% else %}
+                                Programado
+                            {% endif %}
+                        </span>
+                    </summary>
+                    <div class="lineups">
+                        <section>
+                            <h4>{{ match.home_name }}</h4>
+                            {% if match.home_lineups %}
+                            <ul class="lineup-list">
+                                {% for row in match.home_lineups %}
+                                <li>
+                                    #{{ row.player_number }} {{ row.player_name }}
+                                    {% if row.is_goalkeeper %}<span class="badge badge-gk">portero</span>{% endif %}
+                                    {% if row.is_captain %}<span class="badge badge-captain">capitán</span>{% endif %}
+                                </li>
+                                {% endfor %}
+                            </ul>
+                            {% else %}
+                            <p class="hint">Sin alineación.</p>
+                            {% endif %}
+                        </section>
+                        <section>
+                            <h4>{{ match.away_name }}</h4>
+                            {% if match.away_lineups %}
+                            <ul class="lineup-list">
+                                {% for row in match.away_lineups %}
+                                <li>
+                                    #{{ row.player_number }} {{ row.player_name }}
+                                    {% if row.is_goalkeeper %}<span class="badge badge-gk">portero</span>{% endif %}
+                                    {% if row.is_captain %}<span class="badge badge-captain">capitán</span>{% endif %}
+                                </li>
+                                {% endfor %}
+                            </ul>
+                            {% else %}
+                            <p class="hint">Sin alineación.</p>
+                            {% endif %}
+                        </section>
+                    </div>
+                    {% if match.events %}
+                    <ul class="event-list">
+                        {% for event in match.events %}
+                        <li class="event-item">
+                            <span class="event-minute">{{ event.minute }}'</span>
+                            <span class="event-team">{% if event.team_id == match.home_team_id %}{{ match.home_name }}{% else %}{{ match.away_name }}{% endif %}</span>
+                            <span class="event-desc">
+                                {% if event.type == 'goal' %}
+                                    Gol de <strong>{{ event.player_name }}</strong>{% if event.assist_name %} (asistencia: {{ event.assist_name }}){% endif %}
+                                {% elif event.type == 'yellow_card' %}
+                                    Amarilla para <strong>{{ event.player_name }}</strong>
+                                {% elif event.red_reason == 'second_yellow' %}
+                                    Roja por doble amarilla para <strong>{{ event.player_name }}</strong>
+                                {% else %}
+                                    Roja directa para <strong>{{ event.player_name }}</strong>
+                                {% endif %}
+                            </span>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    {% else %}
+                    <p class="hint">Sin eventos.</p>
+                    {% endif %}
+                </details>
+            </li>
+            {% endfor %}
+        </ul>
+        {% if round.byes %}
+        <p class="muted">Descansó: {% for name in round.byes %}{{ name }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+        {% endif %}
+    </section>
+    {% endfor %}
+{% else %}
+<p class="hint">Sin calendario en la instantánea.</p>
+{% endif %}
+
+<p class="hint"><a href="{{ url_for('history_list') }}">Volver al historial</a></p>
+{% endblock %}
