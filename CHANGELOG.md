@@ -54,8 +54,10 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 - El hook devolvió `HTTP 401` (`Invalid token`); el reinicio se completó manualmente
   desde el panel de Alwaysdata (worker nuevo `3840612`). Verificado en producción:
   `/raul/`, `/raul/historial` y `/raul/ligas` responden 200, y las rutas POST de
-  aleatorizar/simular responden 405 a GET. Sigue pendiente renovar `API_TOKEN` en
-  `~/.deploy.env` para automatizar reinicios.
+  aleatorizar/simular responden 405 a GET.
+- `API_TOKEN` renovado en `~/.deploy.env`; autenticación API y reinicio del sitio
+  verificados con HTTP `200`/`204`, quedando restablecido el reinicio automático del
+  hook.
 
 ## [2026-12-17] — Equipos sin dueño, objetivo y autocompletado
 
@@ -85,7 +87,6 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
   manualmente desde el panel de Alwaysdata.
 
 ### Planned
-- Renovar `API_TOKEN` en `~/.deploy.env` para automatizar el reinicio.
 - Opcional: guía de despliegue en PythonAnywhere y `DEFENSA.md`.
 
 ## [2026-12-17] — Liga completa con roles, partidos, sanciones y Elo

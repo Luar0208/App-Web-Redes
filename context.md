@@ -644,8 +644,9 @@ Resultado del despliegue de simulación, Elo aleatorio e historial (2026-12-17):
   `3840612`).
 - Comprobación HTTP con el código nuevo: `/raul/`, `/raul/historial` y `/raul/ligas`
   responden 200; GET a `/raul/ligas/2/aleatorizar-elo`, `/raul/ligas/1/simular` y
-  `/raul/partidos/2/simular` responde 405 (rutas POST cargadas). Sigue pendiente
-  renovar `API_TOKEN` en `~/.deploy.env`.
+  `/raul/partidos/2/simular` responde 405 (rutas POST cargadas). `API_TOKEN`
+  renovado en `~/.deploy.env`: autenticación API (200), reinicio del sitio (204) y
+  web (200) verificados; el hook vuelve a reiniciar automáticamente.
 
 ### Rollback / cambiar rama
 
@@ -798,12 +799,13 @@ desplegados `c998c93`, `efa1a18` y `312bacd`; la BD real tiene **1 admin y 2 usu
 
 Próximos pasos:
 
-1. Renovar `API_TOKEN` en `~/.deploy.env` para que el hook automatice el reinicio
-   (sigue devolviendo `HTTP 401`/`Invalid token`).
-2. Opcional: probar con sesión admin los botones **Aleatorizar Elo**, **Simular
+1. Opcional: probar con sesión admin los botones **Aleatorizar Elo**, **Simular
    partido** y **Simular temporada** en la interfaz (los helpers de simulación,
    archivado y render ya se validaron con rollback).
-3. Opcional: adaptación/documentación para PythonAnywhere y `DEFENSA.md`.
+2. Opcional: adaptación/documentación para PythonAnywhere y `DEFENSA.md`.
+
+`API_TOKEN` renovado el 2026-12-17; reinicio por API verificado con HTTP 204 y hook
+de despliegue restablecido.
 
 ## Seguridad
 

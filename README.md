@@ -222,7 +222,9 @@ Estado desplegado (2026-12-17): commit `312bacd` en Alwaysdata, con copia previa
 verificada (`initial_elo` en equipos/jugadores con backfill y tabla
 `season_archives`). Antes se desplegaron `efa1a18` y `c998c93`. El hook debe
 renovar su `API_TOKEN` para automatizar el reinicio (devolvió HTTP 401); el reinicio
-de esta versión se hizo manualmente desde el panel.
+de esta versión se hizo manualmente desde el panel. El token ya fue renovado y el
+reinicio por API se verificó con HTTP 204, por lo que el hook vuelve a automatizar
+los despliegues.
 
 ### Alternativa: PythonAnywhere
 
