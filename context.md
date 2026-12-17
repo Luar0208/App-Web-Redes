@@ -18,8 +18,9 @@ solo lectura; equipos sin dueño, objetivo de equipos por liga con autocompletad
 la liga, plantillas con dorsales y límites, calendario doble vuelta, partidos con
 alineaciones (también autocompletables), eventos, sanciones, clasificación, Elo y
 predicción local. Incluye simulación de partidos/temporada, Elo inicial aleatorio y
-un historial permanente de temporadas finalizadas. Los datos se guardan en **MySQL
-de Alwaysdata**. La app se sirve bajo el prefijo de URL `/raul` mediante un
+un historial permanente de temporadas finalizadas. La producción actual guarda los
+datos en **MySQL de Alwaysdata**; la app también puede usar **SQLite** en
+PythonAnywhere gratuito. La app de Alwaysdata se sirve bajo el prefijo de URL `/raul` mediante un
 middleware WSGI propio y se despliega automáticamente al hacer `git push` a la rama
 `develop`.
 
@@ -182,7 +183,8 @@ como referencia de las decisiones y reglas acordadas.
 
 - **Lenguaje:** Python 3.14 (el del servidor; local puede variar)
 - **Framework:** Flask >= 3.0
-- **Base de datos:** MySQL/MariaDB vía PyMySQL >= 1.1
+- **Base de datos:** MySQL/MariaDB vía PyMySQL >= 1.1 (producción Alwaysdata);
+  SQLite opcional para PythonAnywhere gratuito
 - **Configuración:** python-dotenv >= 1.0
 - **Sesiones:** sesiones firmadas de Flask (`SECRET_KEY`)
 - **Hashing de contraseñas:** `werkzeug.security` (scrypt/pbkdf2)
@@ -194,7 +196,7 @@ como referencia de las decisiones y reglas acordadas.
 ```
 App-Web-Redes/
 ├── __init__.py          # Flask, rutas, CSRF, permisos, partidos, Elo y predicción
-├── db.py                # Conexión MySQL (get_db) e init_db con migración idempotente
+├── db.py                # Conexión MySQL/SQLite e init_db con esquema idempotente
 ├── football.py          # Lógica pura: calendario, alineaciones, sanciones, Elo...
 ├── manage.py            # CLI: init-db, create-admin, backup-db
 ├── requirements.txt
@@ -360,9 +362,11 @@ Con el prefijo activo, todas cuelgan de `/raul` (p. ej. `/raul/ligas`).
   `admin_required` exige `g.user.role == "admin"`; `_require_team_manager` permite
   admin o entrenador del equipo (`team.user_id`) y devuelve 403 al resto, incluidos
   los equipos sin dueño para usuarios que no son admin.
-- **`get_db()` / `init_db()`** (`db.py`): PyMySQL con `DictCursor`; `init_db()`
-  devuelve `True/False`, no aborta la importación si falla (imprime el error) y
-  aplica migraciones idempotentes para columnas/FKs.
+- **`get_db()` / `init_db()`** (`db.py`): PyMySQL con `DictCursor` para MySQL, o
+  adaptador de `sqlite3` para SQLite. `DB_ENGINE=sqlite` crea el fichero indicado por
+  `SQLITE_PATH` (por defecto `instance/app.sqlite3`) al conectar y crea el esquema
+  idempotentemente. En MySQL `init_db()` aplica migraciones idempotentes para
+  columnas/FKs; devuelve `True/False` e imprime los errores sin abortar la importación.
 - **`football.py`**: lógica pura sin BD para calendario, validación y
   autocompletado de alineaciones, generación de nombres de equipo y plantilla,
   sanciones, Elo, clasificación y predicción.
@@ -405,6 +409,8 @@ Con el prefijo activo, todas cuelgan de `/raul` (p. ej. `/raul/ligas`).
 | `DB_USER` | Usuario MySQL |
 | `DB_PASSWORD` | Contraseña MySQL (**secreto**) |
 | `DB_NAME` | Nombre de la base de datos |
+| `DB_ENGINE` | `mysql` (predeterminado) o `sqlite` |
+| `SQLITE_PATH` | Ruta del archivo SQLite (predeterminado `instance/app.sqlite3`) |
 | `SECRET_KEY` | Firma de sesiones/flash (**secreto**) |
 | `URL_PREFIX` | Prefijo de URL (actualmente `/raul`) |
 
@@ -416,6 +422,11 @@ ruta explícita (`Path(__file__).with_name(".env")`) y **exige** `DB_HOST`,
 `DB_USER`, `DB_PASSWORD` y `DB_NAME`; si falta alguna, lanza un error claro en el
 log de uWSGI. Como alternativa puede usarse el panel (Web → Sites → Environment
 variables).
+
+En PythonAnywhere se puede usar `DB_ENGINE=sqlite` y `SQLITE_PATH=instance/app.sqlite3`;
+no se requieren credenciales ni aprovisionar MySQL. SQLite está disponible en las
+cuentas gratuitas. Las cuentas gratuitas nuevas desde enero de 2026 no incluyen
+MySQL según [las características de cuentas gratuitas de PythonAnywhere](https://help.pythonanywhere.com/pages/FreeAccountsFeatures).
 
 ## Desarrollo local
 
@@ -802,7 +813,9 @@ Próximos pasos:
 1. Opcional: probar con sesión admin los botones **Aleatorizar Elo**, **Simular
    partido** y **Simular temporada** en la interfaz (los helpers de simulación,
    archivado y render ya se validaron con rollback).
-2. Opcional: adaptación/documentación para PythonAnywhere y `DEFENSA.md`.
+2. Adaptación/documentación de PythonAnywhere implementada: SQLite como opción para
+   cuentas gratuitas sin MySQL, creación automática del archivo y esquema, y guía
+   `PYTHONANYWHERE.md`. Pendiente opcional: `DEFENSA.md`.
 
 `API_TOKEN` renovado el 2026-12-17; reinicio por API verificado con HTTP 204 y hook
 de despliegue restablecido.

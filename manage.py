@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -7,7 +8,7 @@ import click
 from werkzeug.security import generate_password_hash
 
 from __init__ import app
-from db import get_db, init_db
+from db import _sqlite_path, get_db, init_db
 
 
 def _db_env():
@@ -84,11 +85,23 @@ def create_admin(username, password):
 @click.option("--output-dir", default="backups", show_default=True)
 def backup_db(output_dir):
     """Copia de seguridad previa a una migración (requiere mysqldump)."""
-    env_data = _db_env()
     target = Path(output_dir)
     target.mkdir(parents=True, exist_ok=True)
     filename = target / f"app-web-redes-{datetime.now():%Y%m%d-%H%M%S}.sql"
 
+    if os.environ.get("DB_ENGINE", "mysql").strip().lower() == "sqlite":
+        sqlite_filename = filename.with_suffix(".sqlite3")
+        source = sqlite3.connect(str(_sqlite_path()))
+        destination = sqlite3.connect(str(sqlite_filename))
+        try:
+            source.backup(destination)
+        finally:
+            destination.close()
+            source.close()
+        click.echo(f"Copia creada en {sqlite_filename}.")
+        return
+
+    env_data = _db_env()
     env = os.environ.copy()
     env["MYSQL_PWD"] = env_data["DB_PASSWORD"]
     cmd = [

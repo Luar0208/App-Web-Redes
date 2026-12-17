@@ -3,6 +3,7 @@ import json
 import os
 import random
 import secrets
+import sqlite3
 from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal
@@ -1138,7 +1139,7 @@ def registro():
                 (username, generate_password_hash(password)),
             )
         conn.commit()
-    except pymysql.err.IntegrityError:
+    except (pymysql.err.IntegrityError, sqlite3.IntegrityError):
         if conn:
             conn.rollback()
         flash("Ese nombre de usuario ya existe.", "error")
@@ -1396,10 +1397,11 @@ def league_delete(league_id):
             _league_or_404(cur, league_id)
             cur.execute(
                 """
-                UPDATE players p
-                JOIN teams t ON t.id = p.team_id
-                SET p.team_id = NULL, p.active = 0, p.left_at = NOW()
-                WHERE t.league_id = %s
+                UPDATE players
+                SET team_id = NULL, active = 0, left_at = NOW()
+                WHERE team_id IN (
+                    SELECT id FROM teams WHERE league_id = %s
+                )
                 """,
                 (league_id,),
             )
@@ -2003,7 +2005,7 @@ def team_new(league_id):
                         (league_id, coach_id, name, team_elo, team_elo),
                     )
                     team_id = cur.lastrowid
-                except pymysql.err.IntegrityError:
+                except (pymysql.err.IntegrityError, sqlite3.IntegrityError):
                     conn.rollback()
                     if coach_id is None:
                         message = "El nombre del equipo ya está en uso en esta liga."
@@ -2061,7 +2063,7 @@ def team_edit(team_id):
                         (name, coach_id, team_id),
                     )
                     conn.commit()
-                except pymysql.err.IntegrityError:
+                except (pymysql.err.IntegrityError, sqlite3.IntegrityError):
                     conn.rollback()
                     flash(
                         "Ese entrenador ya tiene un equipo en esta liga o el nombre está en uso.",
@@ -2223,7 +2225,7 @@ def player_add(team_id):
                     ),
                 )
                 conn.commit()
-            except pymysql.err.IntegrityError:
+            except (pymysql.err.IntegrityError, sqlite3.IntegrityError):
                 conn.rollback()
                 flash("Ese dorsal ya está en uso en este equipo.", "error")
                 return redirect(url_for("team_detail", team_id=team_id))
@@ -2310,7 +2312,7 @@ def player_edit(team_id, player_id):
                     (name, number, 1 if is_goalkeeper else 0, player_id, team_id),
                 )
                 conn.commit()
-            except pymysql.err.IntegrityError:
+            except (pymysql.err.IntegrityError, sqlite3.IntegrityError):
                 conn.rollback()
                 flash("Ese dorsal ya está en uso en este equipo.", "error")
                 return redirect(url_for("team_detail", team_id=team_id))
@@ -2396,7 +2398,7 @@ def team_generate(team_id):
                     ),
                 )
         conn.commit()
-    except pymysql.err.IntegrityError:
+    except (pymysql.err.IntegrityError, sqlite3.IntegrityError):
         if conn:
             conn.rollback()
         flash("No se pudo generar la plantilla: hay dorsales duplicados.", "error")

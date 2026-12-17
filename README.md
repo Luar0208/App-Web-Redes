@@ -3,8 +3,8 @@
 Aplicación web educativa hecha con **Flask** para gestionar **ligas de fútbol**:
 admin global, entrenadores, plantillas, calendario doble vuelta, partidos,
 alineaciones, eventos, sanciones, clasificación, Elo y predicción local.
-Persistencia en **MySQL**; se despliega en **Alwaysdata** como sitio Python WSGI
-bajo el prefijo `/raul`.
+Persistencia en **MySQL** (Alwaysdata) o **SQLite** (opción para PythonAnywhere
+gratuito); se despliega como sitio Python WSGI.
 
 ## Funcionalidad
 
@@ -59,7 +59,7 @@ bajo el prefijo `/raul`.
 - Flask >= 3.0
 - PyMySQL >= 1.1
 - python-dotenv >= 1.0
-- MySQL/MariaDB
+- MySQL/MariaDB en Alwaysdata; SQLite opcional en PythonAnywhere
 
 ## Estructura
 
@@ -122,6 +122,8 @@ bajas bajo mínimo, generador de plantilla y nombres de equipos sin colisiones.
 | `DB_USER` | Usuario MySQL |
 | `DB_PASSWORD` | Contraseña MySQL (secreto) |
 | `DB_NAME` | Nombre de la base de datos |
+| `DB_ENGINE` | Motor de base de datos: `mysql` (predeterminado) o `sqlite` |
+| `SQLITE_PATH` | Ruta del archivo SQLite (predeterminado `instance/app.sqlite3`) |
 | `SECRET_KEY` | Clave de firma de sesiones (secreto) |
 | `URL_PREFIX` | Prefijo de URL; vacío `""` para servir en la raíz |
 
@@ -228,9 +230,11 @@ los despliegues.
 
 ### Alternativa: PythonAnywhere
 
-La app es portable a PythonAnywhere con MySQL propio: configurar `DB_*`,
-`SECRET_KEY`, `URL_PREFIX=""`, instalar `requirements.txt`, exponer `app` en un
-archivo WSGI y ejecutar `flask --app manage init-db` / `create-admin` en la consola.
+La app puede usar SQLite en cuentas gratuitas de PythonAnywhere que no tengan MySQL.
+Guía paso a paso en [`PYTHONANYWHERE.md`](PYTHONANYWHERE.md) y plantilla WSGI en
+`pythonanywhere_wsgi.py`. Resumen: configurar `DB_ENGINE=sqlite`, `SECRET_KEY`,
+`URL_PREFIX=""`, instalar `requirements.txt`, usar la plantilla WSGI y ejecutar
+`flask --app manage init-db` / `create-admin` en la consola.
 
 ## Documentación
 
