@@ -11,16 +11,19 @@
     {% for team in teams %}
     <li>
         <a class="list-item" href="{{ url_for('team_detail', team_id=team.id) }}">
-            <span>{{ team.name }}</span>
-            <span class="muted">{{ team.league_name }}</span>
+            <span>
+                {{ team.name }}
+                {% if not team.enrolled %}<span class="badge badge-excluded">excluido</span>{% endif %}
+            </span>
+            <span class="muted">{{ team.league_name }} · Elo {{ team.elo }}</span>
         </a>
     </li>
     {% endfor %}
 </ul>
 {% else %}
 <p class="hint">
-    Todavía no tienes equipos.
-    <a href="{{ url_for('leagues') }}">Explora las ligas</a> para crear uno.
+    Todavía no entrenas ningún equipo. Un administrador puede asignarte uno en una liga.
+    <a href="{{ url_for('leagues') }}">Ver ligas</a>
 </p>
 {% endif %}
 

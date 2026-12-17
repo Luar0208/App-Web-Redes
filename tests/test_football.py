@@ -1,0 +1,369 @@
+import random
+import unittest
+from collections import Counter
+
+import football
+
+
+def make_players(count, goalkeeper_ids=()):
+    return [
+        {
+            "id": i,
+            "is_goalkeeper": 1 if i in goalkeeper_ids else 0,
+            "number": i,
+        }
+        for i in range(1, count + 1)
+    ]
+
+
+def event(match_id, team_id, event_type, player_id, red_reason=None):
+    return {
+        "match_id": match_id,
+        "team_id": team_id,
+        "type": event_type,
+        "player_id": player_id,
+        "red_reason": red_reason,
+    }
+
+
+def finished_match(match_id, round_number, home=1, away=2, home_goals=None, away_goals=None):
+    return {
+        "id": match_id,
+        "round_number": round_number,
+        "match_order": 0,
+        "home_team_id": home,
+        "away_team_id": away,
+        "status": "finished",
+        "home_goals": home_goals,
+        "away_goals": away_goals,
+    }
+
+
+class ScheduleTests(unittest.TestCase):
+    def test_double_round_robin_even_and_odd(self):
+        for team_count in (2, 3, 4, 5, 6, 7):
+            team_ids = list(range(1, team_count + 1))
+            fixtures = football.generate_double_round_robin(
+                team_ids, rng=random.Random(2026)
+            )
+            pairs = Counter(
+                (f["home_team_id"], f["away_team_id"]) for f in fixtures
+            )
+            self.assertEqual(len(fixtures), team_count * (team_count - 1))
+            self.assertEqual(len(pairs), team_count * (team_count - 1))
+            self.assertTrue(all(count == 1 for count in pairs.values()))
+            for home, away in pairs:
+                self.assertIn((away, home), pairs)
+                self.assertNotEqual(home, away)
+
+            expected_rounds = (
+                2 * team_count if team_count % 2 else 2 * (team_count - 1)
+            )
+            rounds = {f["round_number"] for f in fixtures}
+            self.assertEqual(len(rounds), expected_rounds)
+            per_round = Counter(f["round_number"] for f in fixtures)
+            self.assertEqual(set(per_round.values()), {team_count // 2})
+
+    def test_less_than_two_teams(self):
+        self.assertEqual(football.generate_double_round_robin([]), [])
+        self.assertEqual(football.generate_double_round_robin([1]), [])
+
+
+class LineupTests(unittest.TestCase):
+    def test_eleven_required_when_more_than_ten_available(self):
+        players = make_players(13, goalkeeper_ids={1})
+        ok, _ = football.lineup_validation(
+            players, list(range(1, 12)), goalkeeper_id=1, captain_id=2
+        )
+        self.assertTrue(ok)
+
+        ok, _ = football.lineup_validation(
+            players, list(range(1, 13)), goalkeeper_id=1, captain_id=2
+        )
+        self.assertFalse(ok)
+
+    def test_all_available_required_between_seven_and_ten(self):
+        players = make_players(8, goalkeeper_ids={1})
+        ok, _ = football.lineup_validation(
+            players, list(range(1, 9)), goalkeeper_id=1, captain_id=2
+        )
+        self.assertTrue(ok)
+
+        ok, _ = football.lineup_validation(
+            players, list(range(1, 8)), goalkeeper_id=1, captain_id=2
+        )
+        self.assertFalse(ok)
+
+    def test_less_than_seven_is_not_valid(self):
+        players = make_players(6, goalkeeper_ids={1})
+        ok, _ = football.lineup_validation(
+            players, list(range(1, 7)), goalkeeper_id=1, captain_id=2
+        )
+        self.assertFalse(ok)
+
+    def test_goalkeeper_designation_rules(self):
+        players = make_players(9, goalkeeper_ids={1})
+        ok, _ = football.lineup_validation(
+            players, list(range(1, 10)), goalkeeper_id=2, captain_id=3
+        )
+        self.assertFalse(ok)
+
+        field_only = make_players(8, goalkeeper_ids=set())
+        ok, _ = football.lineup_validation(
+            field_only, list(range(1, 9)), goalkeeper_id=2, captain_id=3
+        )
+        self.assertTrue(ok)
+
+    def test_duplicates_unavailable_and_captain(self):
+        players = make_players(10, goalkeeper_ids={1})
+        ok, _ = football.lineup_validation(
+            players, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10], 1, 2
+        )
+        self.assertFalse(ok)
+
+        ok, _ = football.lineup_validation(
+            players, list(range(1, 11)), 1, 11
+        )
+        self.assertFalse(ok)
+
+        ok, _ = football.lineup_validation(
+            players, list(range(1, 11)), 1, None
+        )
+        self.assertFalse(ok)
+
+
+class GeneratorTests(unittest.TestCase):
+    def test_empty_squad_generates_23_field_and_2_goalkeepers(self):
+        generated = football.generate_missing_players([])
+        self.assertEqual(len(generated), 25)
+        goalkeepers = [p for p in generated if p["is_goalkeeper"]]
+        field_players = [p for p in generated if not p["is_goalkeeper"]]
+        self.assertEqual(len(goalkeepers), 2)
+        self.assertEqual(len(field_players), 23)
+        numbers = {p["number"] for p in generated}
+        self.assertEqual(len(numbers), 25)
+        self.assertTrue(
+            all(p["number"] in football.GOALKEEPER_NUMBERS for p in goalkeepers)
+        )
+        self.assertTrue(
+            all(p["number"] in football.FIELD_NUMBERS for p in field_players)
+        )
+
+    def test_partial_squad_is_completed_without_duplicates(self):
+        existing = [
+            {"name": "Jugador generado 1", "number": 2, "is_goalkeeper": 0},
+            {"name": "Uno", "number": 1, "is_goalkeeper": 1},
+        ]
+        generated = football.generate_missing_players(existing)
+        self.assertEqual(len(generated), 23)
+        numbers = {2, 1} | {p["number"] for p in generated}
+        self.assertEqual(len(numbers), 25)
+        self.assertEqual(
+            sum(1 for p in generated if p["is_goalkeeper"]), 1
+        )
+        names = {"jugador generado 1", "uno"} | {
+            p["name"].lower() for p in generated
+        }
+        self.assertEqual(len(names), 25)
+
+    def test_full_squad_generates_nothing(self):
+        existing = [
+            {"name": f"P{i}", "number": i, "is_goalkeeper": 0}
+            for i in range(1, 26)
+        ]
+        self.assertEqual(football.generate_missing_players(existing), [])
+
+
+class DisciplineTests(unittest.TestCase):
+    def test_five_yellows_give_one_ban_and_reset(self):
+        matches = [finished_match(i, i) for i in range(1, 6)]
+        events = {i: [event(i, 1, "yellow_card", 10)] for i in range(1, 6)}
+        state = football.compute_discipline(
+            matches, {}, events, [10], team_id=1
+        )[10]
+        self.assertEqual(state["yellow_count"], 0)
+        self.assertEqual(state["remaining_ban"], 1)
+
+    def test_ban_is_served_in_next_countable_match(self):
+        matches = [finished_match(i, i) for i in range(1, 7)]
+        events = {i: [event(i, 1, "yellow_card", 10)] for i in range(1, 6)}
+        events[6] = []
+        state = football.compute_discipline(
+            matches, {}, events, [10], team_id=1
+        )[10]
+        self.assertEqual(state["remaining_ban"], 0)
+
+    def test_double_yellow_is_one_ban_and_does_not_add_to_five(self):
+        match = finished_match(1, 1)
+        events = {
+            1: [
+                event(1, 1, "yellow_card", 10),
+                event(1, 1, "yellow_card", 10),
+            ]
+        }
+        state = football.compute_discipline(
+            [match], {}, events, [10], team_id=1
+        )[10]
+        self.assertEqual(state["yellow_count"], 0)
+        self.assertEqual(state["second_yellows"], 1)
+        self.assertEqual(state["remaining_ban"], 1)
+
+    def test_direct_red_is_one_ban(self):
+        match = finished_match(1, 1)
+        events = {1: [event(1, 1, "red_card", 10, "direct")]}
+        state = football.compute_discipline(
+            [match], {}, events, [10], team_id=1
+        )[10]
+        self.assertEqual(state["red_cards"], 1)
+        self.assertEqual(state["remaining_ban"], 1)
+
+    def test_red_plus_fifth_yellow_same_match_is_two_bans(self):
+        matches = [finished_match(i, i) for i in range(1, 6)]
+        events = {i: [event(i, 1, "yellow_card", 10)] for i in range(1, 5)}
+        events[5] = [
+            event(5, 1, "yellow_card", 10),
+            event(5, 1, "red_card", 10, "direct"),
+        ]
+        state = football.compute_discipline(
+            matches, {}, events, [10], team_id=1
+        )[10]
+        self.assertEqual(state["yellow_count"], 0)
+        self.assertEqual(state["remaining_ban"], 2)
+
+    def test_no_show_not_countable_but_under_min_is(self):
+        no_show = {
+            "id": 1,
+            "round_number": 1,
+            "match_order": 0,
+            "home_team_id": 1,
+            "away_team_id": 2,
+            "status": "awarded",
+            "award_reason": "no_show",
+        }
+        events = {1: [event(1, 1, "yellow_card", 10)]}
+        state = football.compute_discipline(
+            [no_show], {}, events, [10], team_id=1
+        )[10]
+        self.assertEqual(state["yellow_count"], 0)
+
+        under_min = dict(no_show, award_reason="under_min")
+        state = football.compute_discipline(
+            [under_min], {}, events, [10], team_id=1
+        )[10]
+        self.assertEqual(state["yellow_count"], 1)
+
+
+class EloTests(unittest.TestCase):
+    def test_awarded_match_does_not_count(self):
+        match = {
+            "id": 1,
+            "round_number": 1,
+            "match_order": 0,
+            "home_team_id": 1,
+            "away_team_id": 2,
+            "status": "awarded",
+            "award_reason": "no_show",
+            "home_goals": 3,
+            "away_goals": 0,
+        }
+        lineups = {
+            1: [
+                {"team_id": 1, "player_id": 10},
+                {"team_id": 2, "player_id": 20},
+            ]
+        }
+        events = {
+            1: [
+                {
+                    "type": "goal",
+                    "player_id": 10,
+                    "assist_player_id": None,
+                }
+            ]
+        }
+        team_elo, player_elo = football.calculate_elo(
+            [match], lineups, events, [1, 2], [10, 20]
+        )
+        self.assertEqual(team_elo, {1: 1500.0, 2: 1500.0})
+        self.assertEqual(player_elo, {10: 1500.0, 20: 1500.0})
+
+    def test_finished_match_updates_team_and_player_elo(self):
+        match = finished_match(1, 1, home_goals=2, away_goals=0)
+        lineups = {
+            1: [
+                {"team_id": 1, "player_id": 10},
+                {"team_id": 2, "player_id": 20},
+            ]
+        }
+        events = {
+            1: [
+                {"type": "goal", "player_id": 10, "assist_player_id": None},
+                {"type": "goal", "player_id": 10, "assist_player_id": None},
+            ]
+        }
+        team_elo, player_elo = football.calculate_elo(
+            [match], lineups, events, [1, 2], [10, 20]
+        )
+        self.assertGreater(team_elo[1], 1500)
+        self.assertLess(team_elo[2], 1500)
+        self.assertGreater(player_elo[10], 1500)
+        self.assertLess(player_elo[20], 1500)
+
+
+class StandingsTests(unittest.TestCase):
+    def test_points_goal_difference_and_awarded_result(self):
+        teams = [
+            {"id": 1, "name": "Uno", "enrolled": 1},
+            {"id": 2, "name": "Dos", "enrolled": 1},
+            {"id": 3, "name": "Tres", "enrolled": 1},
+        ]
+        matches = [
+            {
+                "home_team_id": 1,
+                "away_team_id": 2,
+                "status": "finished",
+                "home_goals": 2,
+                "away_goals": 0,
+            },
+            {
+                "home_team_id": 3,
+                "away_team_id": 1,
+                "status": "awarded",
+                "home_goals": 0,
+                "away_goals": 3,
+            },
+            {
+                "home_team_id": 2,
+                "away_team_id": 3,
+                "status": "scheduled",
+                "home_goals": None,
+                "away_goals": None,
+            },
+        ]
+        table = football.compute_standings(teams, matches)
+        self.assertEqual(table[0]["team_id"], 1)
+        self.assertEqual(table[0]["points"], 6)
+        self.assertEqual(table[0]["goal_difference"], 5)
+        self.assertEqual(table[1]["goal_difference"], -2)
+        self.assertEqual(table[2]["goal_difference"], -3)
+
+
+class PredictionTests(unittest.TestCase):
+    def test_probabilities_sum_to_one_and_exclude_nothing_here(self):
+        prediction = football.poisson_prediction(1500, 1500)
+        total = (
+            prediction["home_win"]
+            + prediction["draw"]
+            + prediction["away_win"]
+        )
+        self.assertAlmostEqual(total, 1.0, places=3)
+        self.assertGreater(prediction["home_win"], prediction["away_win"])
+
+    def test_higher_elo_increases_win_probability(self):
+        low = football.poisson_prediction(1500, 1500)
+        high = football.poisson_prediction(1700, 1500)
+        self.assertGreater(high["home_win"], low["home_win"])
+
+
+if __name__ == "__main__":
+    unittest.main()

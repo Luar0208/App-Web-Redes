@@ -29,6 +29,49 @@ def get_db():
     )
 
 
+def _column_exists(cur, table, column):
+    cur.execute(
+        """
+        SELECT 1
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = %s
+          AND COLUMN_NAME = %s
+        """,
+        (table, column),
+    )
+    return cur.fetchone() is not None
+
+
+def _ensure_column(cur, table, column, definition):
+    if not _column_exists(cur, table, column):
+        cur.execute(f"ALTER TABLE `{table}` ADD COLUMN `{column}` {definition}")
+
+
+def _fk_delete_rule(cur, table, name):
+    cur.execute(
+        """
+        SELECT DELETE_RULE AS delete_rule
+        FROM information_schema.REFERENTIAL_CONSTRAINTS
+        WHERE CONSTRAINT_SCHEMA = DATABASE()
+          AND TABLE_NAME = %s
+          AND CONSTRAINT_NAME = %s
+        """,
+        (table, name),
+    )
+    row = cur.fetchone()
+    return row["delete_rule"] if row else None
+
+
+def _ensure_fk(cur, table, name, sql, delete_rule):
+    current = _fk_delete_rule(cur, table, name)
+    if current == delete_rule:
+        return
+    if current is not None:
+        cur.execute(f"ALTER TABLE `{table}` DROP FOREIGN KEY `{name}`")
+    cur.execute(f"ALTER TABLE `{table}` ADD CONSTRAINT `{name}` {sql}")
+
+
 def init_db():
     statements = [
         """
@@ -36,6 +79,7 @@ def init_db():
             id INT AUTO_INCREMENT PRIMARY KEY,
             username VARCHAR(50) NOT NULL UNIQUE,
             password_hash VARCHAR(255) NOT NULL,
+            role ENUM('user', 'admin') NOT NULL DEFAULT 'user',
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """,
@@ -44,8 +88,11 @@ def init_db():
             id INT AUTO_INCREMENT PRIMARY KEY,
             name VARCHAR(100) NOT NULL,
             created_by INT NOT NULL,
+            status ENUM('draft', 'active', 'finished') NOT NULL DEFAULT 'draft',
+            started_at DATETIME NULL,
+            finished_at DATETIME NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            CONSTRAINT fk_league_user FOREIGN KEY (created_by) REFERENCES users(id)
+            CONSTRAINT fk_league_user FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """,
         """
@@ -54,22 +101,87 @@ def init_db():
             league_id INT NOT NULL,
             user_id INT NOT NULL,
             name VARCHAR(100) NOT NULL,
+            elo DECIMAL(8, 2) NOT NULL DEFAULT 1500.00,
+            enrolled TINYINT(1) NOT NULL DEFAULT 1,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             UNIQUE KEY uq_team_league_name (league_id, name),
             UNIQUE KEY uq_team_league_user (league_id, user_id),
+            KEY idx_team_league_enrolled (league_id, enrolled),
             CONSTRAINT fk_team_league FOREIGN KEY (league_id) REFERENCES leagues(id) ON DELETE CASCADE,
-            CONSTRAINT fk_team_user FOREIGN KEY (user_id) REFERENCES users(id)
+            CONSTRAINT fk_team_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """,
         """
         CREATE TABLE IF NOT EXISTS players (
             id INT AUTO_INCREMENT PRIMARY KEY,
-            team_id INT NOT NULL,
+            team_id INT NULL,
             name VARCHAR(100) NOT NULL,
             number TINYINT NOT NULL,
+            elo DECIMAL(8, 2) NOT NULL DEFAULT 1500.00,
+            is_goalkeeper TINYINT(1) NOT NULL DEFAULT 0,
+            active TINYINT(1) NOT NULL DEFAULT 1,
+            left_at DATETIME NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             UNIQUE KEY uq_player_team_number (team_id, number),
-            CONSTRAINT fk_player_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
+            KEY idx_player_team_active (team_id, active),
+            CONSTRAINT fk_player_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE SET NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS matches (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            league_id INT NOT NULL,
+            round_number SMALLINT NOT NULL,
+            match_order SMALLINT NOT NULL DEFAULT 0,
+            home_team_id INT NOT NULL,
+            away_team_id INT NOT NULL,
+            home_goals TINYINT UNSIGNED NULL,
+            away_goals TINYINT UNSIGNED NULL,
+            status ENUM('scheduled', 'live', 'finished', 'awarded') NOT NULL DEFAULT 'scheduled',
+            award_reason ENUM('no_show', 'under_min') NULL,
+            started_at DATETIME NULL,
+            played_at DATETIME NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_match_round_teams (league_id, round_number, home_team_id, away_team_id),
+            KEY idx_match_league_round (league_id, round_number, match_order),
+            CONSTRAINT fk_match_league FOREIGN KEY (league_id) REFERENCES leagues(id) ON DELETE CASCADE,
+            CONSTRAINT fk_match_home FOREIGN KEY (home_team_id) REFERENCES teams(id) ON DELETE RESTRICT,
+            CONSTRAINT fk_match_away FOREIGN KEY (away_team_id) REFERENCES teams(id) ON DELETE RESTRICT
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS match_lineups (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            match_id INT NOT NULL,
+            team_id INT NOT NULL,
+            player_id INT NOT NULL,
+            is_goalkeeper TINYINT(1) NOT NULL DEFAULT 0,
+            is_captain TINYINT(1) NOT NULL DEFAULT 0,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uq_lineup_match_player (match_id, player_id),
+            KEY idx_lineup_match_team (match_id, team_id),
+            CONSTRAINT fk_lineup_match FOREIGN KEY (match_id) REFERENCES matches(id) ON DELETE CASCADE,
+            CONSTRAINT fk_lineup_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE RESTRICT,
+            CONSTRAINT fk_lineup_player FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE RESTRICT
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS match_events (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            match_id INT NOT NULL,
+            team_id INT NOT NULL,
+            player_id INT NOT NULL,
+            assist_player_id INT NULL,
+            type ENUM('goal', 'yellow_card', 'red_card') NOT NULL,
+            red_reason ENUM('direct', 'second_yellow') NULL DEFAULT NULL,
+            minute SMALLINT UNSIGNED NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            KEY idx_event_match (match_id, id),
+            KEY idx_event_player (player_id, type),
+            CONSTRAINT fk_event_match FOREIGN KEY (match_id) REFERENCES matches(id) ON DELETE CASCADE,
+            CONSTRAINT fk_event_team FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE RESTRICT,
+            CONSTRAINT fk_event_player FOREIGN KEY (player_id) REFERENCES players(id) ON DELETE RESTRICT,
+            CONSTRAINT fk_event_assist FOREIGN KEY (assist_player_id) REFERENCES players(id) ON DELETE SET NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         """,
     ]
@@ -80,11 +192,61 @@ def init_db():
         with conn.cursor() as cur:
             for statement in statements:
                 cur.execute(statement)
+
+            _ensure_column(cur, "users", "role", "ENUM('user', 'admin') NOT NULL DEFAULT 'user'")
+            _ensure_column(cur, "leagues", "status", "ENUM('draft', 'active', 'finished') NOT NULL DEFAULT 'draft'")
+            _ensure_column(cur, "leagues", "started_at", "DATETIME NULL")
+            _ensure_column(cur, "leagues", "finished_at", "DATETIME NULL")
+            _ensure_column(cur, "teams", "elo", "DECIMAL(8, 2) NOT NULL DEFAULT 1500.00")
+            _ensure_column(cur, "teams", "enrolled", "TINYINT(1) NOT NULL DEFAULT 1")
+            _ensure_column(cur, "players", "elo", "DECIMAL(8, 2) NOT NULL DEFAULT 1500.00")
+            _ensure_column(cur, "players", "is_goalkeeper", "TINYINT(1) NOT NULL DEFAULT 0")
+            _ensure_column(cur, "players", "active", "TINYINT(1) NOT NULL DEFAULT 1")
+            _ensure_column(cur, "players", "left_at", "DATETIME NULL")
+
+            cur.execute(
+                """
+                SELECT IS_NULLABLE AS is_nullable
+                FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE()
+                  AND TABLE_NAME = 'players'
+                  AND COLUMN_NAME = 'team_id'
+                """
+            )
+            row = cur.fetchone()
+            if row and row["is_nullable"] == "NO":
+                if _fk_delete_rule(cur, "players", "fk_player_team") is not None:
+                    cur.execute("ALTER TABLE players DROP FOREIGN KEY fk_player_team")
+                cur.execute("ALTER TABLE players MODIFY COLUMN team_id INT NULL")
+
+            _ensure_fk(
+                cur,
+                "leagues",
+                "fk_league_user",
+                "FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE CASCADE",
+                "CASCADE",
+            )
+            _ensure_fk(
+                cur,
+                "teams",
+                "fk_team_user",
+                "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE",
+                "CASCADE",
+            )
+            _ensure_fk(
+                cur,
+                "players",
+                "fk_player_team",
+                "FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE SET NULL",
+                "SET NULL",
+            )
         conn.commit()
+        return True
     except Exception as exc:
         if conn:
             conn.rollback()
         print(f"[db] No se pudo inicializar la base de datos: {exc}", flush=True)
+        return False
     finally:
         if conn:
             conn.close()

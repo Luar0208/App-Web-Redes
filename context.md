@@ -12,12 +12,125 @@ ver `CHANGELOG.md`.
 
 ## Resumen
 
-Aplicación web educativa hecha con **Flask** para **crear ligas de fútbol**. Un
-usuario se registra e inicia sesión, puede crear una liga, crear un equipo para
-participar en ella y, como capitán, añadir o quitar jugadores de su equipo. Los
+Aplicación web educativa hecha con **Flask** para gestionar **ligas de fútbol**.
+Incluye registro/login, un **admin global**, entrenadores por equipo y usuarios de
+solo lectura; plantillas con dorsales y límites, calendario doble vuelta, partidos
+con alineaciones, eventos, sanciones, clasificación, Elo y predicción local. Los
 datos se guardan en **MySQL de Alwaysdata**. La app se sirve bajo el prefijo de URL
 `/raul` mediante un middleware WSGI propio y se despliega automáticamente al hacer
 `git push` a la rama `develop`.
+
+## Plan acordado (2026-12-17) — implementado
+
+El plan funcional cerrado el 2026-12-17 ya está implementado en el código actual:
+admin global, entrenadores, plantillas, calendario, partidos, eventos, sanciones,
+Elo, predicción local, CSRF, `manage.py` y pruebas de lógica pura. Se mantiene aquí
+como referencia de las decisiones y reglas acordadas.
+
+### Decisiones cerradas
+
+- Sin Cloudflare, sin APIs externas de IA y sin snapshots de predicciones.
+- Un único **admin global**.
+- **Entrenador**: `teams.user_id`; solo gestiona jugadores de su equipo.
+- **Usuario normal**: solo lectura.
+- **Capitán del partido**: marca visual, sin permisos.
+- Solo el admin escribe resultados, elige alineaciones/capitán y edita estadísticas.
+
+### Reglas de plantilla
+
+- Máximo 25 jugadores por equipo; máximo 3 porteros.
+- Generador: 23 jugadores de campo + 2 porteros.
+- Dorsales: porteros 1/13/25; campo 2–25; únicos por equipo; editables.
+- Inscripción: mínimo 13 activos y 1–3 porteros.
+- Equipo no elegible: no se borra, queda excluido, no se le generan partidos y solo
+  vuelve si el admin reinicia la liga.
+- Altas/bajas permitidas con la liga iniciada. Quitar jugador = `team_id NULL`,
+  `active=0`, `left_at`; se conserva historial, estadísticas y Elo; el dorsal queda libre.
+
+### Reglas de partido
+
+- Mínimo 7 jugadores disponibles.
+- Si hay 11 o más: exactamente 11 (10 de campo + 1 portero designado).
+- Si hay 7–10: se alinean todos los disponibles.
+- Si hay menos de 7: 3-0 para el rival.
+- Si durante el partido un equipo baja de 7: 3-0 para el rival; los goles,
+  asistencias y tarjetas anteriores sí cuentan para estadísticas/sanciones; sin Elo.
+- Sin porteros: un jugador de campo puede ser portero designado; no suma
+  estadísticas de portero a su perfil.
+- Calendario doble vuelta aleatorio; si el número de participantes es impar, uno
+  descansa por jornada.
+
+### Sanciones
+
+- 5 amarillas en la liga → 1 partido de sanción; al cumplir, contador a 0.
+- 2 amarillas en el mismo partido → roja + 1 partido; no suman para las 5.
+- Roja directa → 1 partido; no reinicia amarillas.
+- Roja + 5.ª amarilla en el mismo partido → 2 partidos.
+- Acumulativas; se cumplen en el siguiente partido del equipo; el descanso no cuenta.
+- Los sancionados no pueden alinearse.
+
+### Elo y predicción
+
+- Elo de equipo (inicial 1500, K=24, localía 60) y de jugador (inicial 1500,
+  K=16, resultado + goles/asistencias). Recálculo completo tras editar resultados,
+  alineaciones o eventos.
+- Los 3-0 administrativos (incomparecencia o menos de 7) no cuentan para Elo.
+- Predicción local al vuelo: Elo + Poisson (probabilidades y marcador probable);
+  excluye partidos `awarded`; sin guardar snapshots.
+
+### Modelo de datos objetivo
+
+- `users`: añadir `role` (`user`/`admin`).
+- `leagues`: añadir `status` (`draft`/`active`/`finished`), `started_at`, `finished_at`.
+- `teams`: `user_id` = entrenador; añadir `elo`, `enrolled`.
+- `players`: `team_id` nullable; añadir `elo`, `is_goalkeeper`, `active`, `left_at`.
+- `matches`: nueva; `league_id`, `round_number`, `match_order`, `home_team_id`,
+  `away_team_id`, `home_goals`, `away_goals`, `status`, `award_reason`,
+  `started_at`, `played_at`.
+- `match_lineups`: nueva; `match_id`, `team_id`, `player_id`, `is_goalkeeper`,
+  `is_captain`; 7–11 por equipo, 1 portero y 1 capitán.
+- `match_events`: nueva; `match_id`, `team_id`, `player_id`, `assist_player_id`,
+  `type` (`goal`/`yellow_card`/`red_card`), `red_reason`, `minute`.
+- Sanciones calculadas desde eventos; sin tabla de predicciones.
+
+### Rutas/permisos previstos
+
+- Admin: CRUD total, crear ligas/equipos, asignar entrenador, iniciar/reiniciar/
+  finalizar liga, iniciar partidos, alineaciones/capitán, resultados/eventos,
+  estadísticas, sanciones.
+- Entrenador: ver su equipo y añadir/quitar/modificar jugadores.
+- Usuario: solo lectura.
+- Primer admin: `flask --app manage create-admin` (interactivo, sin contraseña por defecto).
+
+### Migración y seguridad
+
+- Sin Alembic: migración idempotente con `information_schema`; copia de seguridad
+  previa; nuevas columnas/tablas; FKs de `users` con `ON DELETE CASCADE`.
+- CSRF en POST, permisos en servidor, borrados con POST y confirmación.
+- El admin no puede eliminarse ni dejar la app sin admin.
+
+### Fases de implementación
+
+1. Migraciones y esquema.
+2. Roles/admin/entrenador y `manage.py`.
+3. Plantilla, generador, dorsales e historial.
+4. Inicio de liga, exclusiones y calendario doble vuelta.
+5. Inicio de partido, alineaciones, portero, capitán y regla de 7.
+6. Eventos, tarjetas, minutos, expulsiones y sanciones.
+7. Elo de equipo/jugador, estadísticas y predicción.
+8. Interfaz, CSRF, pruebas, despliegue y defensa.
+
+### Pruebas mínimas
+
+- Calendario par/impar y doble vuelta.
+- Equipos excluidos sin partidos.
+- Generador con dorsales únicos y 1–3 porteros.
+- Historial tras quitar jugador.
+- Alineaciones de 11, 7–10 y menos de 7.
+- 3-0 al inicio y durante el partido.
+- Sanciones: 5 amarillas, doble amarilla, roja y roja + 5.ª amarilla.
+- Recálculo de Elo y predicción sin `awarded`.
+- Permisos admin/entrenador/usuario y cascadas.
 
 ## Stack
 
@@ -34,72 +147,124 @@ datos se guardan en **MySQL de Alwaysdata**. La app se sirve bajo el prefijo de 
 
 ```
 App-Web-Redes/
-├── __init__.py          # Flask, rutas, PrefixMiddleware, login_required
-├── db.py                # Conexión MySQL (get_db) e init_db (esquema)
+├── __init__.py          # Flask, rutas, CSRF, permisos, partidos, Elo y predicción
+├── db.py                # Conexión MySQL (get_db) e init_db con migración idempotente
+├── football.py          # Lógica pura: calendario, alineaciones, sanciones, Elo...
+├── manage.py            # CLI: init-db, create-admin, backup-db
 ├── requirements.txt
 ├── .env.example
-├── context.md            # Este documento
-├── CHANGELOG.md          # Historial de cambios
+├── context.md           # Este documento
+├── CHANGELOG.md         # Historial de cambios
 ├── README.md
 ├── templates/
 │   ├── base.html
-│   ├── index.html        # Registro
+│   ├── index.html
 │   ├── login.html
-│   ├── panel.html        # Mis equipos
-│   ├── leagues.html      # Listado de ligas
-│   ├── league_form.html  # Crear liga
-│   ├── league_detail.html# Detalle de liga y sus equipos
-│   ├── team_form.html    # Crear equipo
-│   └── team_detail.html  # Equipo y gestión de jugadores
+│   ├── panel.html
+│   ├── leagues.html
+│   ├── league_form.html
+│   ├── league_detail.html
+│   ├── league_discipline.html
+│   ├── team_form.html
+│   ├── team_detail.html
+│   ├── player_detail.html
+│   ├── match_detail.html
+│   ├── match_lineup.html
+│   ├── admin_dashboard.html
+│   └── admin_users.html
+├── tests/
+│   └── test_football.py # Pruebas unitarias de la lógica pura
 └── static/
     └── style.css
 ```
 
 ## Funcionalidad actual
 
-- Registro e inicio de sesión (sesión firmada con `SECRET_KEY`).
-- Listado de ligas con número de equipos.
-- Crear ligas (usuario autenticado).
-- Ver detalle de una liga y sus equipos.
-- Crear **un** equipo por usuario y liga, con nombre único por liga.
-- Ver detalle de un equipo y sus jugadores.
-- Añadir/quitar jugadores: nombre + dorsal obligatorio, dorsal único por equipo
-  (1–99).
-- Panel "Mis equipos".
-- Cierre de sesión.
+- Registro e inicio de sesión con sesión firmada y CSRF en todos los POST.
+- Roles: **admin global**, **entrenador** (`teams.user_id`) y usuario de solo lectura.
+- Admin: CRUD de ligas, equipos, jugadores, usuarios y roles; asignar entrenador;
+  iniciar/reiniciar/finalizar liga; gestionar alineaciones, capitanes, eventos y
+  sanciones.
+- Entrenador: ve su equipo y añade/modifica/quita jugadores de su plantilla.
+- Plantilla: máximo 25 jugadores y 3 porteros; dorsales de portero 1/13/25 y de
+  campo 2–25, únicos por equipo; generador para completar 23 campo + 2 porteros.
+- Ligas: borrador (`draft`), activa (`active`) y finalizada (`finished`). Al iniciar
+  se exige mínimo 13 activos y 1–3 porteros por equipo; los incompletos quedan
+  excluidos sin borrarse y sin partidos.
+- Calendario doble vuelta aleatorio con método del círculo; descanso si hay número
+  impar de equipos.
+- Partidos: mínimo 7 disponibles; 11 exactos (10 campo + 1 portero) si hay 11+;
+  todos si hay 7–10; 3-0 administrativo por incomparecencia o por bajar de 7 durante
+  el partido.
+- Alineaciones: portero designado (puede ser de campo si no hay porteros) y capitán
+  visual; los sancionados no pueden alinearse.
+- Eventos: goles, asistencias, amarillas y rojas directas; doble amarilla implica
+  expulsión; borrado de eventos con recálculo.
+- Sanciones acumulativas: 5 amarillas, doble amarilla, roja directa y roja + 5.ª
+  amarilla; se cumplen en el siguiente partido contable del equipo.
+- Clasificación (3/1/0), Elo de equipo y jugador con recálculo, y predicción local
+  Elo + Poisson al vuelo (sin guardar snapshots; excluye partidos adjudicados).
+- Historial de jugadores dados de baja: `team_id NULL`, `active=0`, `left_at`; se
+  conservan estadísticas y Elo y el dorsal queda libre.
+- Panel "Mis equipos", administración de usuarios y roles, y primer admin por CLI.
 
 ## Modelo de datos (MySQL)
 
-- `users(id, username UNIQUE, password_hash, created_at)`
-- `leagues(id, name, created_by → users.id, created_at)`
-- `teams(id, league_id → leagues.id, user_id → users.id, name, created_at)`
-  - `UNIQUE(league_id, name)` → nombre de equipo único por liga.
-  - `UNIQUE(league_id, user_id)` → un equipo por usuario y liga.
-- `players(id, team_id → teams.id, name, number, created_at)`
-  - `number` obligatorio, entre 1 y 99.
-  - `UNIQUE(team_id, number)` → dorsal único dentro del equipo.
-  - Borrado en cascada: liga → equipos → jugadores.
-
-Las tablas se crean con `CREATE TABLE IF NOT EXISTS` en `init_db()`, que se ejecuta
-al importar la app (`__init__.py`). **No hay sistema de migraciones**: los cambios
-de esquema deben ser compatibles con `IF NOT EXISTS` o gestionarse a mano.
+- `users(id, username UNIQUE, password_hash, role, created_at)`
+- `leagues(id, name, created_by → users.id, status, started_at, finished_at, created_at)`
+- `teams(id, league_id → leagues.id, user_id → users.id, name, elo, enrolled, created_at)`
+  - `UNIQUE(league_id, name)` y `UNIQUE(league_id, user_id)`.
+- `players(id, team_id → teams.id NULL, name, number, elo, is_goalkeeper, active, left_at, created_at)`
+  - `UNIQUE(team_id, number)`; `team_id` con `ON DELETE SET NULL`.
+- `matches(id, league_id, round_number, match_order, home_team_id, away_team_id, home_goals, away_goals, status, award_reason, started_at, played_at, created_at)`
+  - `status`: `scheduled`/`live`/`finished`/`awarded`; `award_reason`: `no_show`/`under_min`.
+- `match_lineups(id, match_id, team_id, player_id, is_goalkeeper, is_captain, created_at)`
+  - `UNIQUE(match_id, player_id)`.
+- `match_events(id, match_id, team_id, player_id, assist_player_id, type, red_reason, minute, created_at)`
+  - `type`: `goal`/`yellow_card`/`red_card`; `red_reason`: `direct`/`second_yellow`.
+- FKs de `users` con `ON DELETE CASCADE`; borrado de liga/partido en cascada hacia
+  alineaciones y eventos.
+- `init_db()` crea tablas con `CREATE TABLE IF NOT EXISTS` y aplica migraciones
+  idempotentes con `information_schema` (columnas y FKs); se ejecuta al importar la
+  app y en `flask --app manage init-db`.
 
 ## Rutas
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
 | GET | `/` | Sin sesión: registro · Con sesión: redirige a `/ligas` |
-| POST | `/registro` | Alta de usuario |
+| POST | `/registro` | Alta de usuario (rol `user`) |
 | GET/POST | `/login` | Inicio de sesión |
 | GET | `/logout` | Cierre de sesión |
-| GET | `/ligas` | Listado de ligas con nº de equipos |
-| GET/POST | `/ligas/nueva` | Crear liga (login requerido) |
-| GET | `/ligas/<id>` | Detalle de la liga y sus equipos |
-| GET/POST | `/ligas/<id>/equipo/nuevo` | Crear equipo en la liga (login requerido) |
-| GET | `/equipos/<id>` | Detalle del equipo y sus jugadores |
-| POST | `/equipos/<id>/jugadores` | Añadir jugador (solo capitán) |
-| POST | `/equipos/<id>/jugadores/<pid>/eliminar` | Quitar jugador (solo capitán) |
-| GET | `/panel` | "Mis equipos" del usuario |
+| GET | `/panel` | Mis equipos |
+| GET | `/ligas` | Listado de ligas |
+| GET/POST | `/ligas/nueva` | Crear liga (admin) |
+| GET | `/ligas/<id>` | Detalle, clasificación y calendario |
+| GET/POST | `/ligas/<id>/editar` | Editar liga (admin) |
+| POST | `/ligas/<id>/eliminar` | Eliminar liga (admin) |
+| POST | `/ligas/<id>/iniciar` | Iniciar liga y generar calendario (admin) |
+| POST | `/ligas/<id>/reiniciar` | Reiniciar liga (admin) |
+| POST | `/ligas/<id>/finalizar` | Finalizar liga (admin) |
+| GET | `/ligas/<id>/sanciones` | Tabla de sanciones |
+| GET/POST | `/ligas/<id>/equipo/nuevo` | Crear equipo y asignar entrenador (admin) |
+| GET | `/equipos/<id>` | Detalle del equipo y plantilla |
+| POST | `/equipos/<id>/jugadores` | Añadir jugador (admin/entrenador) |
+| POST | `/equipos/<id>/jugadores/generar` | Generar plantilla (admin/entrenador) |
+| POST | `/equipos/<id>/jugadores/<pid>/editar` | Editar jugador (admin/entrenador) |
+| POST | `/equipos/<id>/jugadores/<pid>/eliminar` | Dar de baja jugador (admin/entrenador) |
+| GET | `/jugadores/<pid>` | Perfil, estadísticas y disciplina |
+| GET/POST | `/admin/equipos/<id>/editar` | Editar equipo/entrenador (admin) |
+| POST | `/admin/equipos/<id>/eliminar` | Eliminar equipo (admin) |
+| GET | `/admin` | Panel de administración (admin) |
+| GET | `/admin/usuarios` | Usuarios y roles (admin) |
+| POST | `/admin/usuarios/<id>/rol` | Cambiar rol (admin; no el propio) |
+| POST | `/admin/usuarios/<id>/eliminar` | Eliminar usuario (admin; no el propio) |
+| GET | `/partidos/<id>` | Detalle, alineaciones, eventos y predicción |
+| GET/POST | `/partidos/<id>/equipo/<tid>/alineacion` | Guardar alineación (admin) |
+| POST | `/partidos/<id>/iniciar` | Iniciar partido (admin) |
+| POST | `/partidos/<id>/finalizar` | Finalizar partido (admin) |
+| POST | `/partidos/<id>/eventos` | Añadir evento (admin) |
+| POST | `/partidos/<id>/eventos/<eid>/eliminar` | Eliminar evento (admin) |
 
 Con el prefijo activo, todas cuelgan de `/raul` (p. ej. `/raul/ligas`).
 
@@ -110,12 +275,27 @@ Con el prefijo activo, todas cuelgan de `/raul` (p. ej. `/raul/ligas`).
   normales (`/ligas`) pero la app se sirve bajo `/raul`.
 - **`app.secret_key`**: `SECRET_KEY` del entorno; si falta usa `dev-secret-cambiar`
   (solo válido en local).
-- **`login_required`**: decorador que redirige a `/login` si no hay `user_id` en
-  sesión.
-- **`get_db()` / `init_db()`** (`db.py`): conexión PyMySQL con `DictCursor`; `init_db()`
-  crea las tablas si no existen y no aborta la app si falla (imprime el error).
-- **Autorización**: solo el capitán (`team.user_id == session["user_id"]`) añade o
-  quita jugadores; se comprueba en el servidor antes de cada cambio.
+- **CSRF**: `before_request` valida `_csrf_token` en todo POST (salvo `static`) con
+  `hmac.compare_digest`; se guarda en sesión y se inyecta en las plantillas. Todas
+  las plantillas incluyen el campo oculto. Se puede desactivar en tests con
+  `app.config["CSRF_ENABLED"] = False`.
+- **Autenticación**: `login_required` redirige a `/login` si no hay sesión;
+  `admin_required` exige `g.user.role == "admin"`; `_require_team_manager` permite
+  admin o entrenador del equipo (`team.user_id`) y devuelve 403 al resto.
+- **`get_db()` / `init_db()`** (`db.py`): PyMySQL con `DictCursor`; `init_db()`
+  devuelve `True/False`, no aborta la importación si falla (imprime el error) y
+  aplica migraciones idempotentes para columnas/FKs.
+- **`football.py`**: lógica pura sin BD para calendario, validación de alineaciones,
+  generador de plantilla, sanciones, Elo, clasificación y predicción.
+- **Partidos**: los goles se derivan de `match_events`; `match_finish` y los cambios
+  de eventos recalculan marcador/Elo. Una baja de 7 en el campo adjudica 3-0
+  (`awarded/under_min`) conservando eventos y estadísticas; si se revierte el evento
+  que causó la baja, el partido vuelve a `live` y se recalcula el marcador.
+- **Jugadores**: altas/bajas permitidas con liga activa; quitar un jugador conserva
+  su historial/Elo y libera el dorsal. El generador rellena hasta 25 con 2 porteros
+  si hay dorsales disponibles (`generate_missing_players`).
+- **Predicción**: `poisson_prediction` se calcula al vuelo en el detalle del partido
+  y en el calendario solo para partidos `scheduled`; no se persiste.
 
 ## Variables de entorno
 
@@ -150,10 +330,17 @@ source env/Scripts/activate
 # source env/bin/activate
 python -m pip install -r requirements.txt
 cp .env.example .env      # rellenar credenciales
+flask --app manage init-db
+flask --app manage create-admin
 flask --app __init__ run
 ```
 
 Abrir `http://127.0.0.1:5000/raul/`.
+
+- `flask --app manage init-db`: crea o migra el esquema de forma idempotente.
+- `flask --app manage create-admin`: crea o promociona un admin (contraseña mínimo 8).
+- `flask --app manage backup-db`: copia con `mysqldump` en `backups/`.
+- `python -m unittest discover -s tests -v`: ejecuta las pruebas de `football.py`.
 
 ## Git y ramas
 
@@ -345,6 +532,16 @@ Problemas frecuentes:
 
 ## Decisiones tomadas
 
+- **2026-12-17 — Plan funcional cerrado e implementado:** se acuerda y desarrolla
+  una liga con admin global, entrenadores y usuarios de solo lectura; plantillas de
+  máximo 25 jugadores y 3 porteros; generador de 23 de campo + 2 porteros; dorsales
+  1/13/25 para porteros y 2–25 para campo; inscripción con mínimo 13 activos y 1–3
+  porteros; exclusión sin borrado ni partidos para equipos incompletos; altas/bajas
+  durante la liga conservando historial; alineaciones de 11 (10+portero), 7–10 si
+  no hay más y 3-0 si hay menos de 7 o se baja de 7 durante el partido; sanciones
+  por 5 amarillas, doble amarilla y roja; Elo de equipo y jugador; predicción local
+  Elo+Poisson sin snapshots; 3-0 administrativos sin Elo; CSRF y primer admin por
+  `manage.py create-admin`. Detalle completo en “Plan acordado (2026-12-17)”.
 - **2026-12-15 — Corrección de acceso a BD:** el sitio no tenía variables de
   entorno y `db.py` caía en valores por defecto de otra cuenta (`mysql-raul`,
   usuario `raul`), provocando `Access denied` al registrar. Solución: `~/raul/.env`
@@ -365,18 +562,26 @@ Problemas frecuentes:
 - **Prefijo de URL:** la app se sirve bajo `/raul` mediante `PrefixMiddleware`.
 - **Entrada WSGI:** no se usa `wsgi.py`; el panel apunta directamente al callable
   `app` con el formato `raul:app`.
-- **Sin migraciones:** el esquema se crea con `CREATE TABLE IF NOT EXISTS` al
-  arrancar; no hay Alembic ni similar.
-- **Seguridad:** el alcance se limita a **autenticación** (login con sesión) y
-  **autorización** (solo el capitán modifica su equipo). No se añaden CSRF, flags
-  de cookies ni otras capas.
-- **Jugadores:** nombre y dorsal obligatorios; dorsal único por equipo (1–99); sin
-  campo de posición.
+- **Migraciones (implementado):** sin Alembic; `init_db()` crea tablas y aplica
+  migraciones idempotentes con `information_schema` para columnas y FKs. Antes de
+  migrar en producción conviene ejecutar `flask --app manage backup-db`.
+- **Seguridad (implementado):** CSRF en todos los POST, roles admin/entrenador/
+  usuario de solo lectura, borrados con POST + confirmación y comprobación de
+  permisos en servidor. No se han activado flags `Secure` de cookies porque el sitio
+  no fuerza HTTPS; pendiente si se activa Force HTTPS.
+- **Jugadores (implementado):** `is_goalkeeper`, dorsales 1/13/25 para porteros y
+  2–25 para campo, máximo 25 jugadores y 3 porteros, altas/bajas con historial y
+  generador de plantilla (`generate_missing_players`).
 
 ## Historial de cambios
 
 Resumen; el detalle está en `CHANGELOG.md`.
 
+- **2026-12-17:** plan funcional cerrado e **implementado**: admin global,
+  entrenadores, plantillas de 25, generador, calendario doble vuelta, partidos,
+  alineaciones, eventos, sanciones, Elo, predicción local, CSRF, `manage.py`, nuevas
+  plantillas/estilos y pruebas de `football.py`. Pendiente de desplegar y probar con
+  la BD real de Alwaysdata.
 - **2026-12-15:** despliegue automático con `git push deploy develop` (bare repo +
   hook + restart API); clave SSH dedicada; corrección del acceso a la BD
   (`~/raul/.env` + `db.py` sin defaults de otra cuenta), registro verificado.
@@ -390,22 +595,34 @@ Resumen; el detalle está en `CHANGELOG.md`.
 
 ## Pendientes / roadmap
 
-1. Editar y eliminar ligas/equipos (con permisos de dueño).
-2. Partidos, calendario y clasificación.
-3. Valorar desplegar también desde `main` (hoy se despliega `develop`) o mover el
-   flujo a `main` cuando el proyecto se estabilice.
-4. Opcional: comando único que suba a GitHub y despliegue (`git push` a ambos
-   remotos) o pipeline GitHub Actions.
+Implementación local completada (lógica, rutas, plantillas, CSRF, estilos y pruebas
+unitarias de `football.py`). Próximos pasos:
+
+1. Copia de seguridad: `flask --app manage backup-db` contra la BD real.
+2. Desplegar en Alwaysdata (`git push deploy develop`) y ejecutar
+   `flask --app manage init-db` si el arranque no aplicó la migración.
+3. Crear/promocionar el primer admin con `flask --app manage create-admin`.
+4. Prueba manual con BD real: liga con 2+ equipos de 13+ jugadores, calendario,
+   alineaciones, eventos, sanción, Elo y predicción.
+5. Opcional: adaptación/documentación para PythonAnywhere y `DEFENSA.md`.
+
+Pendiente de decisión: ninguna; el plan está cerrado.
 
 ## Seguridad
 
-- **Autenticación:** registro + login con sesión (`login_required`).
-- **Autorización:** solo el capitán (`team.user_id == session["user_id"]`) añade o
-  quita jugadores; se comprueba en el servidor antes de cada cambio.
+- **Autenticación:** registro + login con sesión firmada (`SECRET_KEY`); contraseñas
+  con hash de Werkzeug.
+- **Autorización:** admin global (`users.role = 'admin'`), entrenador
+  (`teams.user_id`) para su plantilla y usuarios de solo lectura; permisos
+  comprobados en servidor con `admin_required` y `_require_team_manager`.
+- **CSRF:** token en sesión y campo oculto en todos los formularios POST; POST sin
+  token o con token inválido devuelve 400.
+- **Borrados:** siempre por POST con confirmación en el navegador; el admin no puede
+  eliminarse ni degradar al último admin.
 - **Secretos:** `DB_PASSWORD`, `SECRET_KEY` y `API_TOKEN` no se versionan.
   `API_TOKEN` vive en `~/.deploy.env` (600); las credenciales de BD y `SECRET_KEY`
   en `~/raul/.env` (600) del servidor. `.env` está en `.gitignore`.
 - **SSH:** clave dedicada sin passphrase para automatizar el push; puede protegerse
   con passphrase + `ssh-agent` si se quiere más seguridad.
-- **Alcance limitado:** no hay CSRF ni flags de cookies; aceptable para el ámbito
-  educativo del proyecto.
+- **Pendiente:** activar Force HTTPS y cookies `Secure` en producción cuando el
+  sitio lo permita; añadir rate limiting al login si se despliega públicamente.

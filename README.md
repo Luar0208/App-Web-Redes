@@ -1,34 +1,56 @@
 # App-Web-Redes
 
-Aplicación web educativa hecha con **Flask** para **crear ligas de fútbol**.
-Un usuario se registra e inicia sesión, crea una liga, crea un equipo para
-participar en ella y, como capitán, añade o quita jugadores de su equipo.
+Aplicación web educativa hecha con **Flask** para gestionar **ligas de fútbol**:
+admin global, entrenadores, plantillas, calendario doble vuelta, partidos,
+alineaciones, eventos, sanciones, clasificación, Elo y predicción local.
 Persistencia en **MySQL**; se despliega en **Alwaysdata** como sitio Python WSGI
 bajo el prefijo `/raul`.
 
 ## Funcionalidad
 
-- Registro e inicio de sesión.
-- Crear ligas y ver el listado de ligas.
-- Crear un equipo por liga (un equipo por usuario y liga).
-- Ver el detalle de cada equipo y sus jugadores.
-- Añadir/quitar jugadores (nombre + dorsal obligatorio, único por equipo).
-- Panel "Mis equipos".
+- Registro e inicio de sesión con sesiones firmadas y CSRF en todos los POST.
+- Roles: **admin global**, **entrenador** (`teams.user_id`) y usuario de solo lectura.
+- Ligas en estado borrador, activa y finalizada; crear, editar, iniciar, reiniciar,
+  finalizar y eliminar (admin).
+- Equipos con entrenador asignado por el admin; plantilla máxima de 25 jugadores y
+  3 porteros; dorsales de portero 1/13/25 y de campo 2–25, únicos por equipo.
+- Generador de plantilla: completa hasta 25 jugadores con 23 de campo + 2 porteros
+  cuando hay dorsales disponibles.
+- Al iniciar la liga se exigen mínimo 13 jugadores activos y 1–3 porteros por
+  equipo; los equipos incompletos quedan excluidos (sin borrarse y sin partidos)
+  hasta que el admin reinicia la liga.
+- Calendario doble vuelta aleatorio por método del círculo; descanso si hay número
+  impar de equipos.
+- Partidos con mínimo 7 disponibles: si hay 11+, alineación exacta de 11 (10 de
+  campo + 1 portero designado); con 7–10, todos; con menos de 7, 3-0 administrativo.
+- Eventos: goles, asistencias, amarillas y rojas directas; doble amarilla expulsa.
+- Sanciones acumulativas: 5 amarillas (1 partido y reset), doble amarilla (1),
+  roja directa (1) y roja + 5.ª amarilla (2); se cumplen en el siguiente partido
+  contable del equipo.
+- Elo de equipo (K=24, localía 60) y de jugador (K=16, resultado + goles/asistencias);
+  los 3-0 administrativos no cuentan para Elo.
+- Predicción local al vuelo con Elo + Poisson; no se guardan snapshots.
+- Historial de jugadores dados de baja: se conservan estadísticas y Elo, y el
+  dorsal queda libre.
 
 ## Stack
 
-- Python 3
+- Python 3 (en Alwaysdata, Python 3.14)
 - Flask >= 3.0
 - PyMySQL >= 1.1
 - python-dotenv >= 1.0
+- MySQL/MariaDB
 
 ## Estructura
 
 ```
-__init__.py          # app Flask, rutas y middleware de prefijo
-db.py                # conexión MySQL y creación del esquema
-templates/           # base, auth, ligas, equipos y panel
-static/style.css     # estilos
+__init__.py          # app Flask, rutas, CSRF, permisos, partidos, Elo y predicción
+db.py                # conexión MySQL, esquema y migraciones idempotentes
+football.py          # lógica pura: calendario, alineaciones, sanciones, Elo...
+manage.py            # CLI: init-db, create-admin, backup-db
+templates/           # auth, ligas, equipos, partidos, admin y disciplina
+tests/test_football.py
+static/style.css
 requirements.txt
 .env.example
 ```
@@ -44,104 +66,132 @@ source env/Scripts/activate
 # Linux/macOS:
 # source env/bin/activate
 python -m pip install -r requirements.txt
-```
-
-Copia `.env.example` a `.env` y rellena tus credenciales:
-
-```bash
-cp .env.example .env
-```
-
-Ejecuta en local:
-
-```bash
+cp .env.example .env      # rellenar credenciales
+flask --app manage init-db
+flask --app manage create-admin
 flask --app __init__ run
 ```
 
-Abre http://127.0.0.1:5000/raul/ (o la ruta según `URL_PREFIX`).
+Abrir `http://127.0.0.1:5000/raul/` (o la ruta según `URL_PREFIX`).
+
+### Comandos de gestión
+
+```bash
+flask --app manage init-db       # crea o migra el esquema (idempotente)
+flask --app manage create-admin  # crea o promociona un admin (contraseña >= 8)
+flask --app manage backup-db     # copia con mysqldump en backups/
+```
+
+## Pruebas
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Las pruebas cubren calendario par/impar, alineaciones de 11/7–10/<7, regla de
+portero, sanciones, Elo, clasificación, predicción y generador de plantilla.
 
 ## Variables de entorno
 
 | Variable | Descripción |
 |----------|-------------|
 | `DB_HOST` | Host MySQL |
-| `DB_PORT` | Puerto MySQL (def. 3306) |
+| `DB_PORT` | Puerto MySQL (por defecto 3306) |
 | `DB_USER` | Usuario MySQL |
 | `DB_PASSWORD` | Contraseña MySQL (secreto) |
 | `DB_NAME` | Nombre de la base de datos |
 | `SECRET_KEY` | Clave de firma de sesiones (secreto) |
 | `URL_PREFIX` | Prefijo de URL; vacío `""` para servir en la raíz |
 
-En producción estas variables se configuran en el panel de Alwaysdata. El archivo
-`.env` **no** se sube a Git.
+En local se copian desde `.env.example` a `.env` (ignorado por Git). En Alwaysdata
+se cargan desde `~/raul/.env` (`chmod 600`, no versionado).
 
-## Rutas
+## Rutas principales
 
 | Método | Ruta | Descripción |
 |--------|------|-------------|
-| GET | `/` | Registro, o redirección a ligas si hay sesión |
+| GET | `/` | Registro o redirección a ligas |
 | POST | `/registro` | Alta de usuario |
 | GET/POST | `/login` | Inicio de sesión |
 | GET | `/logout` | Cierre de sesión |
-| GET | `/ligas` | Listado de ligas |
-| GET/POST | `/ligas/nueva` | Crear liga |
-| GET | `/ligas/<id>` | Detalle de liga |
-| GET/POST | `/ligas/<id>/equipo/nuevo` | Crear equipo |
-| GET | `/equipos/<id>` | Detalle del equipo |
-| POST | `/equipos/<id>/jugadores` | Añadir jugador |
-| POST | `/equipos/<id>/jugadores/<pid>/eliminar` | Quitar jugador |
 | GET | `/panel` | Mis equipos |
+| GET | `/ligas` | Listado de ligas |
+| GET | `/ligas/<id>` | Detalle, clasificación y calendario |
+| GET/POST | `/ligas/nueva` | Crear liga (admin) |
+| GET/POST | `/ligas/<id>/editar` | Editar liga (admin) |
+| POST | `/ligas/<id>/iniciar` | Iniciar liga y generar calendario (admin) |
+| POST | `/ligas/<id>/reiniciar` | Reiniciar liga (admin) |
+| POST | `/ligas/<id>/finalizar` | Finalizar liga (admin) |
+| POST | `/ligas/<id>/eliminar` | Eliminar liga (admin) |
+| GET | `/ligas/<id>/sanciones` | Tabla de sanciones |
+| GET/POST | `/ligas/<id>/equipo/nuevo` | Crear equipo y asignar entrenador (admin) |
+| GET | `/equipos/<id>` | Detalle del equipo y plantilla |
+| POST | `/equipos/<id>/jugadores` | Añadir jugador (admin/entrenador) |
+| POST | `/equipos/<id>/jugadores/generar` | Generar plantilla (admin/entrenador) |
+| POST | `/equipos/<id>/jugadores/<pid>/editar` | Editar jugador (admin/entrenador) |
+| POST | `/equipos/<id>/jugadores/<pid>/eliminar` | Dar de baja jugador (admin/entrenador) |
+| GET | `/jugadores/<pid>` | Perfil, estadísticas y disciplina |
+| GET/POST | `/admin/equipos/<id>/editar` | Editar equipo/entrenador (admin) |
+| POST | `/admin/equipos/<id>/eliminar` | Eliminar equipo (admin) |
+| GET | `/admin` | Panel de administración (admin) |
+| GET | `/admin/usuarios` | Usuarios y roles (admin) |
+| POST | `/admin/usuarios/<id>/rol` | Cambiar rol (admin) |
+| POST | `/admin/usuarios/<id>/eliminar` | Eliminar usuario (admin) |
+| GET | `/partidos/<id>` | Detalle, alineaciones, eventos y predicción |
+| GET/POST | `/partidos/<id>/equipo/<tid>/alineacion` | Guardar alineación (admin) |
+| POST | `/partidos/<id>/iniciar` | Iniciar partido (admin) |
+| POST | `/partidos/<id>/finalizar` | Finalizar partido (admin) |
+| POST | `/partidos/<id>/eventos` | Añadir evento (admin) |
+| POST | `/partidos/<id>/eventos/<eid>/eliminar` | Eliminar evento (admin) |
 
-## Uso
+Con `URL_PREFIX=/raul`, las rutas cuelgan de `/raul` (p. ej. `/raul/ligas`).
 
-1. Regístrate e inicia sesión.
-2. En **Ligas**, crea una liga o entra en una existente.
-3. Dentro de la liga, pulsa **Crear equipo** (uno por usuario y liga).
-4. En tu equipo, añade jugadores (nombre y dorsal) y quítalos cuando quieras.
+## Uso rápido
 
-## Despliegue en Alwaysdata
-
-1. Clona el repo en el servidor (por SSH):
-   ```bash
-   ssh practicaredes2026@ssh-practicaredes2026.alwaysdata.net
-   cd /home/practicaredes2026/raul
-   git pull
-   ```
-2. Activa el entorno e instala dependencias:
-   ```bash
-   source env/bin/activate
-   python -m pip install -r requirements.txt
-   ```
-3. En **Web > Sites > Python WSGI**, configura:
-   - **Application path:** `/home/practicaredes2026/raul:app`
-   - **Working directory:** `/home/practicaredes2026/raul`
-   - **Virtualenv directory:** `/home/practicaredes2026/raul/env`
-   - **Environment variables:** `DB_*`, `SECRET_KEY`, `URL_PREFIX`
-   - **Force HTTPS:** activado
-4. Reinicia el sitio desde el panel (las tablas nuevas se crean al arrancar).
-5. Si algo falla, revisa `/home/practicaredes2026/admin/logs/uwsgi/[id].log`.
-
-### Actualizar la web
-
-```bash
-ssh practicaredes2026@ssh-practicaredes2026.alwaysdata.net
-cd /home/practicaredes2026/raul
-git pull
-source env/bin/activate && python -m pip install -r requirements.txt
-# luego reinicia el sitio desde el panel
-```
+1. Crea el primer admin con `flask --app manage create-admin`.
+2. Entra como admin, crea una liga y crea al menos dos equipos asignando un
+   entrenador a cada uno.
+3. Cada entrenador (o el admin) añade jugadores o pulsa **Generar plantilla**.
+4. El admin inicia la liga: se valida la inscripción y se genera el calendario.
+5. Antes de cada partido, el admin guarda la alineación de ambos equipos y pulsa
+   **Iniciar partido**.
+6. Durante el partido se añaden goles, asistencias y tarjetas; al finalizar se
+   actualizan marcador, clasificación, Elo y sanciones.
+7. El admin finaliza la liga cuando todos los partidos estén cerrados.
 
 ## Seguridad
 
-El alcance se limita a:
+- Contraseñas con hash de Werkzeug; sesiones firmadas con `SECRET_KEY`.
+- CSRF obligatorio en todos los POST (campo `_csrf_token`).
+- Autorización en servidor: admin global, entrenador de su equipo y lectura para el
+  resto; borrados solo por POST con confirmación.
+- El admin no puede eliminarse ni dejar la aplicación sin administradores.
+- `.env`, credenciales y tokens nunca se suben al repositorio.
 
-- **Autenticación:** registro + login con sesión (`login_required`).
-- **Autorización:** solo el capitán del equipo puede añadir o quitar jugadores;
-  se comprueba en el servidor (`team.user_id == session["user_id"]`).
+## Despliegue en Alwaysdata
 
-No subir `.env` ni credenciales al repositorio.
+```bash
+git push deploy develop
+```
 
-## Estado del proyecto
+El hook hace checkout en `~/raul`, instala dependencias si cambió
+`requirements.txt` y reinicia el sitio. Antes de migrar en producción:
 
-Ver `context.md` para el estado, decisiones y roadmap, y `CHANGELOG.md` para el
-historial de cambios.
+```bash
+flask --app manage backup-db
+flask --app manage init-db
+```
+
+El esquema se crea/migra de forma idempotente y la app carga las credenciales de
+`~/raul/.env`. Ver `context.md` para detalles del hook, logs y rollback.
+
+### Alternativa: PythonAnywhere
+
+La app es portable a PythonAnywhere con MySQL propio: configurar `DB_*`,
+`SECRET_KEY`, `URL_PREFIX=""`, instalar `requirements.txt`, exponer `app` en un
+archivo WSGI y ejecutar `flask --app manage init-db` / `create-admin` en la consola.
+
+## Documentación
+
+- `context.md`: estado, arquitectura, decisiones y despliegue.
+- `CHANGELOG.md`: historial de cambios.

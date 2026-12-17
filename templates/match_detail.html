@@ -1,0 +1,216 @@
+{% extends "base.html" %}
+
+{% block title %}{{ match.home_name }} vs {{ match.away_name }}{% endblock %}
+{% block heading %}{{ match.home_name }} vs {{ match.away_name }}{% endblock %}
+
+{% block content %}
+<p class="muted">
+    Liga: <a href="{{ url_for('league_detail', league_id=match.league_id) }}">{{ match.league_name }}</a>
+    · Jornada {{ match.round_number }}
+    · Estado:
+    <span class="badge badge-{{ match.status }}">
+        {% if match.status == 'scheduled' %}Programado
+        {% elif match.status == 'live' %}En juego
+        {% elif match.status == 'finished' %}Finalizado
+        {% else %}Adjudicado{% endif %}
+    </span>
+    {% if match.started_at %} · Inicio: {{ match.started_at }}{% endif %}
+    {% if match.played_at %} · Fin: {{ match.played_at }}{% endif %}
+</p>
+
+<div class="scoreboard">
+    <div class="score-team">{{ match.home_name }}</div>
+    <div class="score-result">
+        {% if match.home_goals is not none and match.away_goals is not none %}
+            {{ match.home_goals }} - {{ match.away_goals }}
+        {% else %}
+            vs
+        {% endif %}
+    </div>
+    <div class="score-team">{{ match.away_name }}</div>
+</div>
+
+{% if match.status == 'awarded' %}
+<p class="notice">
+    Resultado administrativo 3-0 por
+    {% if match.award_reason == 'no_show' %}incomparecencia (menos de 7 disponibles al inicio){% else %}bajo mínimo durante el partido (menos de 7 en el campo){% endif %}.
+    No cuenta para Elo.{% if match.award_reason == 'under_min' %} Los goles, asistencias y tarjetas registrados antes del abandono sí cuentan para estadísticas y sanciones.{% endif %}
+</p>
+{% endif %}
+
+{% if prediction %}
+<section class="prediction-box">
+    <h2>Predicción local (Elo + Poisson)</h2>
+    <p>
+        Elo local {{ match.home_elo }} (con ventaja de localía) · Elo visitante {{ match.away_elo }}
+    </p>
+    <p>
+        Probabilidades: local <strong>{{ (prediction.home_win * 100)|round(0)|int }}%</strong> ·
+        empate <strong>{{ (prediction.draw * 100)|round(0)|int }}%</strong> ·
+        visitante <strong>{{ (prediction.away_win * 100)|round(0)|int }}%</strong>
+    </p>
+    <p>
+        Goles esperados: {{ prediction.home_xg }} - {{ prediction.away_xg }} ·
+        marcador más probable: <strong>{{ prediction.likely_score[0] }}-{{ prediction.likely_score[1] }}</strong>
+        ({{ (prediction.likely_probability * 100)|round(0)|int }}%)
+    </p>
+    <p class="muted">Cálculo local al vuelo; no se guarda ninguna instantánea de la predicción.</p>
+</section>
+{% elif match.status == 'awarded' %}
+<p class="muted">Este partido está adjudicado y queda excluido de la predicción.</p>
+{% endif %}
+
+{% if is_admin %}
+<section class="admin-panel">
+    <h2>Control del partido</h2>
+    <div class="actions">
+        {% if match.status == 'scheduled' and match.league_status == 'active' %}
+            <a class="button button-secondary" href="{{ url_for('match_lineup', match_id=match.id, team_id=match.home_team_id) }}">Alineación {{ match.home_name }}</a>
+            <a class="button button-secondary" href="{{ url_for('match_lineup', match_id=match.id, team_id=match.away_team_id) }}">Alineación {{ match.away_name }}</a>
+            <form class="inline-form" action="{{ url_for('match_start', match_id=match.id) }}" method="POST" onsubmit="return confirm('¿Iniciar el partido? Si un equipo tiene menos de 7 disponibles se adjudicará 3-0.');">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                <button type="submit">Iniciar partido</button>
+            </form>
+        {% endif %}
+        {% if match.status == 'live' %}
+            <form class="inline-form" action="{{ url_for('match_finish', match_id=match.id) }}" method="POST" onsubmit="return confirm('¿Finalizar el partido?');">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                <button type="submit">Finalizar partido</button>
+            </form>
+        {% endif %}
+    </div>
+    {% if match.status == 'scheduled' %}
+        <p class="muted">Antes de iniciar, guarda la alineación de ambos equipos. Si hay 11 o más disponibles se alinean exactamente 11 (10 de campo + 1 portero designado); si hay 7–10, todos.</p>
+    {% endif %}
+</section>
+{% endif %}
+
+<h2>Alineaciones</h2>
+<div class="lineups">
+    <section>
+        <h3>{{ match.home_name }} <span class="muted">({{ home_on_field }} en el campo)</span></h3>
+        {% if home_lineup %}
+        <ul class="lineup-list">
+            {% for row in home_lineup %}
+            <li>
+                #{{ row.player_number }} {{ row.player_name }}
+                {% if row.is_goalkeeper %}<span class="badge badge-gk">portero</span>{% endif %}
+                {% if row.is_captain %}<span class="badge badge-captain">capitán</span>{% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="hint">Sin alineación guardada.</p>
+        {% endif %}
+    </section>
+    <section>
+        <h3>{{ match.away_name }} <span class="muted">({{ away_on_field }} en el campo)</span></h3>
+        {% if away_lineup %}
+        <ul class="lineup-list">
+            {% for row in away_lineup %}
+            <li>
+                #{{ row.player_number }} {{ row.player_name }}
+                {% if row.is_goalkeeper %}<span class="badge badge-gk">portero</span>{% endif %}
+                {% if row.is_captain %}<span class="badge badge-captain">capitán</span>{% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="hint">Sin alineación guardada.</p>
+        {% endif %}
+    </section>
+</div>
+
+<h2>Eventos</h2>
+{% if events %}
+<ul class="event-list">
+    {% for event in events %}
+    <li class="event-item">
+        <span class="event-minute">{{ event.minute }}'</span>
+        <span class="event-team">{% if event.team_id == match.home_team_id %}{{ match.home_name }}{% else %}{{ match.away_name }}{% endif %}</span>
+        <span class="event-desc">
+            {% if event.type == 'goal' %}
+                Gol de <strong>{{ event.player_name }}</strong>{% if event.assist_name %} (asistencia: {{ event.assist_name }}){% endif %}
+            {% elif event.type == 'yellow_card' %}
+                Amarilla para <strong>{{ event.player_name }}</strong>
+            {% else %}
+                Roja directa para <strong>{{ event.player_name }}</strong>
+            {% endif %}
+        </span>
+        {% if events_allowed %}
+        <form class="inline-form" action="{{ url_for('match_event_delete', match_id=match.id, event_id=event.id) }}" method="POST" onsubmit="return confirm('¿Eliminar este evento?');">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn-danger btn-small">Eliminar</button>
+        </form>
+        {% endif %}
+    </li>
+    {% endfor %}
+</ul>
+{% else %}
+<p class="hint">Todavía no hay eventos registrados.</p>
+{% endif %}
+
+{% if events_allowed %}
+<section class="admin-panel">
+    <h2>Registrar evento</h2>
+    <form action="{{ url_for('match_event_add', match_id=match.id) }}" method="POST" class="form event-form" autocomplete="off">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+        <div class="form-grid">
+            <div>
+                <label for="team_id">Equipo</label>
+                <select id="team_id" name="team_id" required>
+                    <option value="{{ match.home_team_id }}">{{ match.home_name }}</option>
+                    <option value="{{ match.away_team_id }}">{{ match.away_name }}</option>
+                </select>
+            </div>
+            <div>
+                <label for="type">Tipo</label>
+                <select id="type" name="type" required>
+                    <option value="goal">Gol</option>
+                    <option value="yellow_card">Tarjeta amarilla</option>
+                    <option value="red_card">Tarjeta roja directa</option>
+                </select>
+            </div>
+            <div>
+                <label for="minute">Minuto</label>
+                <input type="number" id="minute" name="minute" min="1" max="130" required>
+            </div>
+        </div>
+
+        <label for="player_id">Jugador</label>
+        <select id="player_id" name="player_id" required>
+            <optgroup label="{{ match.home_name }}">
+                {% for row in home_lineup %}
+                <option value="{{ row.player_id }}">#{{ row.player_number }} {{ row.player_name }}</option>
+                {% endfor %}
+            </optgroup>
+            <optgroup label="{{ match.away_name }}">
+                {% for row in away_lineup %}
+                <option value="{{ row.player_id }}">#{{ row.player_number }} {{ row.player_name }}</option>
+                {% endfor %}
+            </optgroup>
+        </select>
+
+        <label for="assist_player_id">Asistente (solo goles, opcional)</label>
+        <select id="assist_player_id" name="assist_player_id">
+            <option value="">Sin asistencia</option>
+            <optgroup label="{{ match.home_name }}">
+                {% for row in home_lineup %}
+                <option value="{{ row.player_id }}">#{{ row.player_number }} {{ row.player_name }}</option>
+                {% endfor %}
+            </optgroup>
+            <optgroup label="{{ match.away_name }}">
+                {% for row in away_lineup %}
+                <option value="{{ row.player_id }}">#{{ row.player_number }} {{ row.player_name }}</option>
+                {% endfor %}
+            </optgroup>
+        </select>
+
+        <button type="submit">Añadir evento</button>
+    </form>
+    <p class="muted">Un jugador con dos amarillas en el mismo partido queda expulsado automáticamente. El equipo que baje de 7 jugadores en el campo pierde 3-0.</p>
+</section>
+{% endif %}
+
+<p class="hint"><a href="{{ url_for('league_detail', league_id=match.league_id) }}">Volver a la liga</a></p>
+{% endblock %}

@@ -1,15 +1,32 @@
 {% extends "base.html" %}
 
-{% block title %}Nuevo equipo{% endblock %}
-{% block heading %}Crear equipo en {{ league.name }}{% endblock %}
+{% block title %}{% if team %}Editar equipo{% else %}Nuevo equipo{% endif %}{% endblock %}
+{% block heading %}
+    {% if team %}Editar equipo: {{ team.name }}{% else %}Crear equipo en {{ league.name }}{% endif %}
+{% endblock %}
 
 {% block content %}
-<form action="{{ url_for('team_new', league_id=league.id) }}" method="POST" class="form" autocomplete="off">
+<form action="{% if team %}{{ url_for('team_edit', team_id=team.id) }}{% else %}{{ url_for('team_new', league_id=league.id) }}{% endif %}" method="POST" class="form" autocomplete="off">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
     <label for="name">Nombre del equipo</label>
-    <input type="text" id="name" name="name" maxlength="100" required autofocus>
+    <input type="text" id="name" name="name" maxlength="100" value="{{ team.name if team else '' }}" required autofocus>
 
-    <button type="submit">Crear equipo</button>
+    <label for="user_id">Entrenador</label>
+    <select id="user_id" name="user_id" required>
+        <option value="">Selecciona un usuario</option>
+        {% for user in users %}
+        <option value="{{ user.id }}" {% if team and team.user_id|int == user.id|int %}selected{% endif %}>{{ user.username }}</option>
+        {% endfor %}
+    </select>
+
+    <button type="submit">{% if team %}Guardar cambios{% else %}Crear equipo{% endif %}</button>
 </form>
 
-<p class="hint"><a href="{{ url_for('league_detail', league_id=league.id) }}">Volver a la liga</a></p>
+<p class="hint">
+    {% if team %}
+        <a href="{{ url_for('team_detail', team_id=team.id) }}">Volver al equipo</a>
+    {% else %}
+        <a href="{{ url_for('league_detail', league_id=league.id) }}">Volver a la liga</a>
+    {% endif %}
+</p>
 {% endblock %}

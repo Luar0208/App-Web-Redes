@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+
+{% block title %}Administración{% endblock %}
+{% block heading %}Panel de administración{% endblock %}
+
+{% block content %}
+<div class="stats-grid">
+    <div class="stat-card"><span class="stat-value">{{ counts.users }}</span><span>Usuarios</span></div>
+    <div class="stat-card"><span class="stat-value">{{ counts.admins }}</span><span>Administradores</span></div>
+    <div class="stat-card"><span class="stat-value">{{ counts.leagues }}</span><span>Ligas</span></div>
+    <div class="stat-card"><span class="stat-value">{{ counts.teams }}</span><span>Equipos</span></div>
+    <div class="stat-card"><span class="stat-value">{{ counts.matches }}</span><span>Partidos</span></div>
+</div>
+
+<div class="actions">
+    <a class="button" href="{{ url_for('admin_users') }}">Gestionar usuarios y roles</a>
+    <a class="button button-secondary" href="{{ url_for('leagues') }}">Gestionar ligas</a>
+    <a class="button button-secondary" href="{{ url_for('league_new') }}">Crear liga</a>
+</div>
+
+<p class="hint">
+    Como administrador global puedes crear ligas, equipos y usuarios con cualquier rol, asignar entrenadores,
+    gestionar alineaciones, registrar eventos y resultados, y reiniciar o eliminar ligas.
+</p>
+{% endblock %}

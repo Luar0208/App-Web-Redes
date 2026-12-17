@@ -1,0 +1,467 @@
+import math
+import random
+from collections import defaultdict
+
+TEAM_ELO_START = 1500.0
+PLAYER_ELO_START = 1500.0
+TEAM_ELO_K = 24.0
+PLAYER_ELO_K = 16.0
+HOME_ADVANTAGE = 60.0
+GOALKEEPER_NUMBERS = (1, 13, 25)
+FIELD_NUMBERS = tuple(range(2, 26))
+
+
+def generate_double_round_robin(team_ids, rng=None):
+    """Genera una doble vuelta con el método del círculo.
+
+    La primera vuelta tiene localía aleatoria; la segunda invierte cada cruce.
+    Si el número de equipos es impar, se añade un equipo ficticio (descanso).
+    """
+    teams = list(team_ids)
+    if len(teams) < 2:
+        return []
+
+    rng = rng or random.Random()
+    rng.shuffle(teams)
+    if len(teams) % 2 == 1:
+        teams.append(None)
+
+    rounds_first_leg = len(teams) - 1
+    order = list(teams)
+    first_leg = []
+    for round_index in range(rounds_first_leg):
+        pairing_order = 0
+        for i in range(len(order) // 2):
+            a = order[i]
+            b = order[len(order) - 1 - i]
+            if a is None or b is None:
+                continue
+            if rng.random() < 0.5:
+                a, b = b, a
+            first_leg.append(
+                {
+                    "round_number": round_index + 1,
+                    "match_order": pairing_order,
+                    "home_team_id": a,
+                    "away_team_id": b,
+                }
+            )
+            pairing_order += 1
+        order = [order[0]] + [order[-1]] + order[1:-1]
+
+    fixtures = list(first_leg)
+    for fixture in first_leg:
+        fixtures.append(
+            {
+                "round_number": fixture["round_number"] + rounds_first_leg,
+                "match_order": fixture["match_order"],
+                "home_team_id": fixture["away_team_id"],
+                "away_team_id": fixture["home_team_id"],
+            }
+        )
+    fixtures.sort(key=lambda f: (f["round_number"], f["match_order"]))
+    return fixtures
+
+
+def _poisson_pmf(k, lam):
+    return math.exp(-lam) * (lam ** k) / math.factorial(k)
+
+
+def poisson_prediction(home_elo, away_elo, max_goals=6):
+    """Predicción local Elo + Poisson (sin guardar snapshots)."""
+    diff = (float(home_elo) + HOME_ADVANTAGE) - float(away_elo)
+    home_xg = 1.35 * (10 ** (diff / 800.0))
+    away_xg = 1.15 * (10 ** (-diff / 800.0))
+    home_xg = max(0.2, min(4.0, home_xg))
+    away_xg = max(0.2, min(4.0, away_xg))
+
+    matrix = []
+    total = 0.0
+    for i in range(max_goals + 1):
+        row = []
+        for j in range(max_goals + 1):
+            prob = _poisson_pmf(i, home_xg) * _poisson_pmf(j, away_xg)
+            row.append(prob)
+            total += prob
+        matrix.append(row)
+
+    home_win = draw = away_win = 0.0
+    best = (0, 0)
+    best_prob = -1.0
+    for i in range(max_goals + 1):
+        for j in range(max_goals + 1):
+            prob = matrix[i][j] / total if total else 0.0
+            if i > j:
+                home_win += prob
+            elif i == j:
+                draw += prob
+            else:
+                away_win += prob
+            if prob > best_prob:
+                best_prob = prob
+                best = (i, j)
+
+    return {
+        "home_xg": round(home_xg, 3),
+        "away_xg": round(away_xg, 3),
+        "home_win": round(home_win, 4),
+        "draw": round(draw, 4),
+        "away_win": round(away_win, 4),
+        "likely_score": best,
+        "likely_probability": round(best_prob, 4),
+    }
+
+
+def match_sort_key(match):
+    return (
+        int(match.get("round_number") or 0),
+        int(match.get("match_order") or 0),
+        int(match.get("id") or 0),
+    )
+
+
+def lineup_validation(available_players, selected_ids, goalkeeper_id, captain_id):
+    """Valida la alineación según la regla de 11 / 7-10 disponibles."""
+    available = {int(p["id"]): p for p in available_players}
+    selected = [int(x) for x in selected_ids]
+    selected_set = set(selected)
+    available_count = len(available)
+
+    if available_count < 7:
+        return False, "Hay menos de 7 jugadores disponibles: el partido debe resolverse por incomparecencia."
+
+    expected = 11 if available_count >= 11 else available_count
+    if len(selected) != len(selected_set):
+        return False, "La alineación contiene jugadores duplicados."
+    if not selected_set.issubset(available.keys()):
+        return False, "Hay jugadores no disponibles o sancionados en la alineación."
+    if len(selected_set) != expected:
+        if available_count >= 11:
+            return False, "Debes alinear exactamente 11 jugadores (10 de campo + 1 portero)."
+        return False, f"Con {available_count} disponibles debes alinear a todos."
+
+    if goalkeeper_id is None:
+        return False, "Debes designar un portero."
+    goalkeeper_id = int(goalkeeper_id)
+    if goalkeeper_id not in selected_set:
+        return False, "El portero designado debe estar en la alineación."
+
+    has_real_gk = any(int(p.get("is_goalkeeper") or 0) == 1 for p in available.values())
+    if has_real_gk and int(available[goalkeeper_id].get("is_goalkeeper") or 0) != 1:
+        return False, "Hay porteros disponibles: el portero designado debe ser uno de ellos."
+
+    if captain_id is None:
+        return False, "Debes designar un capitán."
+    captain_id = int(captain_id)
+    if captain_id not in selected_set:
+        return False, "El capitán debe estar en la alineación."
+
+    return True, None
+
+
+def generate_missing_players(existing_players):
+    """Completa una plantilla hasta 25 jugadores, con 2 porteros si es posible."""
+    existing = list(existing_players)
+    if len(existing) >= 25:
+        return []
+
+    used_numbers = {int(p["number"]) for p in existing}
+    used_names = {
+        str(p.get("name", "")).strip().lower()
+        for p in existing
+        if str(p.get("name", "")).strip()
+    }
+    goalkeeper_count = sum(
+        1 for p in existing if int(p.get("is_goalkeeper") or 0) == 1
+    )
+    generated = []
+
+    def next_name(prefix):
+        index = 1
+        while True:
+            candidate = f"{prefix} {index}"
+            index += 1
+            key = candidate.lower()
+            if key not in used_names:
+                used_names.add(key)
+                return candidate
+
+    capacity = 25 - len(existing)
+    goalkeeper_slots = min(max(0, 2 - goalkeeper_count), capacity)
+    for number in GOALKEEPER_NUMBERS:
+        if goalkeeper_slots <= 0:
+            break
+        if number in used_numbers:
+            continue
+        generated.append(
+            {
+                "name": next_name("Portero generado"),
+                "number": number,
+                "is_goalkeeper": 1,
+            }
+        )
+        used_numbers.add(number)
+        goalkeeper_slots -= 1
+
+    for number in FIELD_NUMBERS:
+        if len(existing) + len(generated) >= 25:
+            break
+        if number in used_numbers:
+            continue
+        generated.append(
+            {
+                "name": next_name("Jugador generado"),
+                "number": number,
+                "is_goalkeeper": 0,
+            }
+        )
+        used_numbers.add(number)
+
+    return generated
+
+
+def compute_discipline(
+    matches,
+    lineups_by_match,
+    events_by_match,
+    player_ids,
+    team_id=None,
+    before_match_key=None,
+):
+    """Calcula amarillas acumuladas y sanciones pendientes.
+
+    Solo cuentan partidos terminados o abandonados por <7 (awarded/under_min).
+    Un partido no presentado (awarded/no_show) no sirve para cumplir sanción.
+    """
+    state = {
+        int(pid): {
+            "yellow_count": 0,
+            "remaining_ban": 0,
+            "red_cards": 0,
+            "second_yellows": 0,
+            "bans_total": 0,
+        }
+        for pid in player_ids
+    }
+
+    ordered = sorted(matches, key=match_sort_key)
+    for match in ordered:
+        key = match_sort_key(match)
+        if before_match_key is not None and key >= before_match_key:
+            break
+
+        status = match.get("status")
+        reason = match.get("award_reason")
+        countable = status == "finished" or (
+            status == "awarded" and reason == "under_min"
+        )
+        if not countable:
+            continue
+
+        if team_id is not None:
+            if int(match["home_team_id"]) != int(team_id) and int(
+                match["away_team_id"]
+            ) != int(team_id):
+                continue
+
+        for st in state.values():
+            if st["remaining_ban"] > 0:
+                st["remaining_ban"] -= 1
+
+        match_id = match.get("id")
+        yellows = defaultdict(int)
+        reds = defaultdict(int)
+        for event in events_by_match.get(match_id, []):
+            if team_id is not None and int(event["team_id"]) != int(team_id):
+                continue
+            pid = int(event["player_id"])
+            if pid not in state:
+                state[pid] = {
+                    "yellow_count": 0,
+                    "remaining_ban": 0,
+                    "red_cards": 0,
+                    "second_yellows": 0,
+                    "bans_total": 0,
+                }
+            event_type = event.get("type")
+            if event_type == "yellow_card":
+                yellows[pid] += 1
+            elif event_type == "red_card":
+                if event.get("red_reason") == "second_yellow":
+                    continue
+                reds[pid] += 1
+
+        for pid in set(yellows) | set(reds):
+            st = state[pid]
+            y = yellows[pid]
+            r = reds[pid]
+            ban_added = 0
+            if y >= 2:
+                ban_added += 1
+                st["second_yellows"] += 1
+            elif y == 1:
+                st["yellow_count"] += 1
+                if st["yellow_count"] >= 5:
+                    st["yellow_count"] = 0
+                    ban_added += 1
+            if r > 0:
+                ban_added += r
+                st["red_cards"] += r
+            if ban_added:
+                st["remaining_ban"] += ban_added
+                st["bans_total"] += ban_added
+
+    return state
+
+
+def calculate_elo(
+    matches,
+    lineups_by_match,
+    events_by_match,
+    team_ids,
+    player_ids,
+):
+    """Recalcula Elo de equipo y jugador desde cero para una liga."""
+    team_elo = {int(tid): TEAM_ELO_START for tid in team_ids}
+    player_elo = {int(pid): PLAYER_ELO_START for pid in player_ids}
+
+    for match in sorted(matches, key=match_sort_key):
+        if match.get("status") != "finished":
+            continue
+        home_goals = match.get("home_goals")
+        away_goals = match.get("away_goals")
+        if home_goals is None or away_goals is None:
+            continue
+
+        home_id = int(match["home_team_id"])
+        away_id = int(match["away_team_id"])
+        home_goals = int(home_goals)
+        away_goals = int(away_goals)
+
+        home_before = team_elo.get(home_id, TEAM_ELO_START)
+        away_before = team_elo.get(away_id, TEAM_ELO_START)
+        expected_home = 1.0 / (
+            1.0 + 10 ** (-(((home_before + HOME_ADVANTAGE) - away_before) / 400.0))
+        )
+        if home_goals > away_goals:
+            actual_home = 1.0
+        elif home_goals == away_goals:
+            actual_home = 0.5
+        else:
+            actual_home = 0.0
+        delta_home = TEAM_ELO_K * (actual_home - expected_home)
+        team_elo[home_id] = round(home_before + delta_home, 2)
+        team_elo[away_id] = round(away_before - delta_home, 2)
+
+        match_id = match.get("id")
+        home_lineup = [
+            int(l["player_id"])
+            for l in lineups_by_match.get(match_id, [])
+            if int(l["team_id"]) == home_id
+        ]
+        away_lineup = [
+            int(l["player_id"])
+            for l in lineups_by_match.get(match_id, [])
+            if int(l["team_id"]) == away_id
+        ]
+        if not home_lineup or not away_lineup:
+            continue
+
+        home_avg = sum(player_elo.get(pid, PLAYER_ELO_START) for pid in home_lineup) / len(
+            home_lineup
+        )
+        away_avg = sum(player_elo.get(pid, PLAYER_ELO_START) for pid in away_lineup) / len(
+            away_lineup
+        )
+
+        goals = defaultdict(int)
+        assists = defaultdict(int)
+        for event in events_by_match.get(match_id, []):
+            if event.get("type") == "goal":
+                pid = int(event["player_id"])
+                goals[pid] += 1
+                if event.get("assist_player_id") is not None:
+                    assists[int(event["assist_player_id"])] += 1
+
+        if home_goals > away_goals:
+            home_actual = 1.0
+            away_actual = 0.0
+        elif home_goals == away_goals:
+            home_actual = away_actual = 0.5
+        else:
+            home_actual = 0.0
+            away_actual = 1.0
+
+        for pid in home_lineup:
+            own = player_elo.get(pid, PLAYER_ELO_START)
+            expected = 1.0 / (1.0 + 10 ** (-((own - away_avg) / 400.0)))
+            actual = home_actual + 0.15 * goals[pid] + 0.08 * assists[pid]
+            actual = max(0.0, min(1.0, actual))
+            player_elo[pid] = round(own + PLAYER_ELO_K * (actual - expected), 2)
+
+        for pid in away_lineup:
+            own = player_elo.get(pid, PLAYER_ELO_START)
+            expected = 1.0 / (1.0 + 10 ** (-((own - home_avg) / 400.0)))
+            actual = away_actual + 0.15 * goals[pid] + 0.08 * assists[pid]
+            actual = max(0.0, min(1.0, actual))
+            player_elo[pid] = round(own + PLAYER_ELO_K * (actual - expected), 2)
+
+    return team_elo, player_elo
+
+
+def compute_standings(teams, matches):
+    table = {
+        int(team["id"]): {
+            "team_id": int(team["id"]),
+            "name": team["name"],
+            "played": 0,
+            "won": 0,
+            "drawn": 0,
+            "lost": 0,
+            "goals_for": 0,
+            "goals_against": 0,
+            "goal_difference": 0,
+            "points": 0,
+        }
+        for team in teams
+        if int(team.get("enrolled", 1)) == 1
+    }
+
+    for match in matches:
+        if match.get("status") not in ("finished", "awarded"):
+            continue
+        if match.get("home_goals") is None or match.get("away_goals") is None:
+            continue
+        home = int(match["home_team_id"])
+        away = int(match["away_team_id"])
+        if home not in table or away not in table:
+            continue
+        hg = int(match["home_goals"])
+        ag = int(match["away_goals"])
+        table[home]["played"] += 1
+        table[away]["played"] += 1
+        table[home]["goals_for"] += hg
+        table[home]["goals_against"] += ag
+        table[away]["goals_for"] += ag
+        table[away]["goals_against"] += hg
+        if hg > ag:
+            table[home]["won"] += 1
+            table[home]["points"] += 3
+            table[away]["lost"] += 1
+        elif hg < ag:
+            table[away]["won"] += 1
+            table[away]["points"] += 3
+            table[home]["lost"] += 1
+        else:
+            table[home]["drawn"] += 1
+            table[away]["drawn"] += 1
+            table[home]["points"] += 1
+            table[away]["points"] += 1
+
+    rows = list(table.values())
+    for row in rows:
+        row["goal_difference"] = row["goals_for"] - row["goals_against"]
+    rows.sort(
+        key=lambda r: (-r["points"], -r["goal_difference"], -r["goals_for"], r["name"].lower())
+    )
+    return rows

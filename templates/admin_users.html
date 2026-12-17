@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block title %}Usuarios y roles{% endblock %}
+{% block heading %}Usuarios y roles{% endblock %}
+
+{% block content %}
+<p class="hint">
+    Los administradores tienen control global. Los usuarios con rol normal pueden ser entrenadores de un equipo
+    si un administrador los asigna, y el resto son usuarios de solo lectura.
+</p>
+
+<div class="table-wrap">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Usuario</th>
+                <th>Rol</th>
+                <th>Equipos</th>
+                <th>Ligas creadas</th>
+                <th>Alta</th>
+                <th>Acciones</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for user in users %}
+            <tr>
+                <td>
+                    {{ user.username }}
+                    {% if user.id == current_user.id %}<span class="badge badge-active">tú</span>{% endif %}
+                </td>
+                <td>
+                    {% if user.id == current_user.id %}
+                        <span class="badge badge-{{ user.role }}">{{ user.role }}</span>
+                    {% else %}
+                        <form class="inline-form" action="{{ url_for('admin_user_role', user_id=user.id) }}" method="POST">
+                            <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                            <select name="role" aria-label="Rol de {{ user.username|e }}">
+                                <option value="user" {% if user.role == 'user' %}selected{% endif %}>user</option>
+                                <option value="admin" {% if user.role == 'admin' %}selected{% endif %}>admin</option>
+                            </select>
+                            <button type="submit" class="btn-small">Cambiar</button>
+                        </form>
+                    {% endif %}
+                </td>
+                <td>{{ user.team_count }}</td>
+                <td>{{ user.league_count }}</td>
+                <td>{{ user.created_at }}</td>
+                <td>
+                    {% if user.id == current_user.id %}
+                        <span class="muted">—</span>
+                    {% else %}
+                        <form class="inline-form" action="{{ url_for('admin_user_delete', user_id=user.id) }}" method="POST" onsubmit="return confirm('¿Eliminar al usuario {{ user.username|e }}?');">
+                            <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                            <button type="submit" class="btn-danger btn-small">Eliminar</button>
+                        </form>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+
+<p class="hint">
+    <a href="{{ url_for('admin_dashboard') }}">Volver al panel de administración</a>
+</p>
+{% endblock %}

@@ -1,15 +1,22 @@
 {% extends "base.html" %}
 
-{% block title %}Nueva liga{% endblock %}
-{% block heading %}Crear liga{% endblock %}
+{% block title %}{% if league %}Editar liga{% else %}Nueva liga{% endif %}{% endblock %}
+{% block heading %}{% if league %}Editar liga{% else %}Crear liga{% endif %}{% endblock %}
 
 {% block content %}
-<form action="{{ url_for('league_new') }}" method="POST" class="form" autocomplete="off">
+<form action="{% if league %}{{ url_for('league_edit', league_id=league.id) }}{% else %}{{ url_for('league_new') }}{% endif %}" method="POST" class="form" autocomplete="off">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
     <label for="name">Nombre de la liga</label>
-    <input type="text" id="name" name="name" maxlength="100" required autofocus>
+    <input type="text" id="name" name="name" maxlength="100" value="{{ league.name if league else '' }}" required autofocus>
 
-    <button type="submit">Crear liga</button>
+    <button type="submit">{% if league %}Guardar cambios{% else %}Crear liga{% endif %}</button>
 </form>
 
-<p class="hint"><a href="{{ url_for('leagues') }}">Volver a las ligas</a></p>
+<p class="hint">
+    {% if league %}
+        <a href="{{ url_for('league_detail', league_id=league.id) }}">Volver a la liga</a>
+    {% else %}
+        <a href="{{ url_for('leagues') }}">Volver a las ligas</a>
+    {% endif %}
+</p>
 {% endblock %}

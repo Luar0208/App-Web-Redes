@@ -7,24 +7,66 @@
 <p class="muted">
     Liga:
     <a href="{{ url_for('league_detail', league_id=team.league_id) }}">{{ team.league_name }}</a>
+    · Entrenador: {{ team.username }}
+    · Elo: {{ team.elo }}
+    {% if not team.enrolled %} · <span class="badge badge-excluded">excluido</span>{% endif %}
 </p>
-<p class="muted">Capitán: {{ team.username }}</p>
+<p class="muted">
+    Plantilla: {{ players|length }}/25 · Porteros: {{ goalkeeper_count }}/3
+</p>
+
+{% if is_admin %}
+<div class="actions">
+    <a class="button button-secondary" href="{{ url_for('team_edit', team_id=team.id) }}">Editar equipo</a>
+    <form class="inline-form" action="{{ url_for('team_delete', team_id=team.id) }}" method="POST" onsubmit="return confirm('¿Eliminar el equipo {{ team.name|e }}? Se dará de baja a sus jugadores.');">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn-danger">Eliminar equipo</button>
+    </form>
+</div>
+{% endif %}
+
+{% if can_edit and players|length < 25 %}
+<div class="actions">
+    <form class="inline-form" action="{{ url_for('team_generate', team_id=team.id) }}" method="POST" onsubmit="return confirm('¿Completar la plantilla automáticamente hasta 25 jugadores (23 de campo y 2 porteros si es posible)?');">
+        <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+        <button type="submit">Generar plantilla (23 campo + 2 porteros)</button>
+    </form>
+</div>
+{% endif %}
 
 <h2>Jugadores</h2>
 
 {% if players %}
-<ul class="list">
+<ul class="roster">
     {% for player in players %}
-    <li class="list-item">
-        <span>{{ player.name }}</span>
-        <span class="stack">
-            <span class="muted">#{{ player.number }}</span>
-            {% if is_owner %}
-            <form class="inline-form" action="{{ url_for('player_delete', team_id=team.id, player_id=player.id) }}" method="POST">
-                <button type="submit" class="btn-danger">Quitar</button>
+    <li class="roster-item">
+        <div class="player-summary">
+            <a href="{{ url_for('player_detail', player_id=player.id) }}">
+                <strong>#{{ player.number }} {{ player.name }}</strong>
+            </a>
+            <span class="muted">
+                {% if player.is_goalkeeper %}Portero{% else %}Campo{% endif %}
+                · Elo {{ player.elo }}
+            </span>
+        </div>
+        {% if can_edit %}
+        <div class="player-edit">
+            <form class="inline-edit" action="{{ url_for('player_edit', team_id=team.id, player_id=player.id) }}" method="POST" autocomplete="off">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                <input type="text" name="name" value="{{ player.name }}" maxlength="100" required aria-label="Nombre">
+                <input type="number" name="number" value="{{ player.number }}" min="1" max="25" required aria-label="Dorsal">
+                <label class="check-label">
+                    <input type="checkbox" name="is_goalkeeper" value="1" {% if player.is_goalkeeper %}checked{% endif %}>
+                    Portero
+                </label>
+                <button type="submit" class="btn-small">Guardar</button>
             </form>
-            {% endif %}
-        </span>
+            <form class="inline-form" action="{{ url_for('player_delete', team_id=team.id, player_id=player.id) }}" method="POST" onsubmit="return confirm('¿Dar de baja a {{ player.name|e }}? Se conservará su historial.');">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn-danger btn-small">Quitar</button>
+            </form>
+        </div>
+        {% endif %}
     </li>
     {% endfor %}
 </ul>
@@ -32,17 +74,27 @@
 <p class="hint">Este equipo todavía no tiene jugadores.</p>
 {% endif %}
 
-{% if is_owner %}
+{% if can_edit %}
 <h2>Añadir jugador</h2>
-
+<p class="muted">Máximo 25 jugadores y 3 porteros. Porteros: dorsal 1, 13 o 25. Campo: dorsal 2–25.</p>
 <form action="{{ url_for('player_add', team_id=team.id) }}" method="POST" class="form" autocomplete="off">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
     <label for="name">Nombre</label>
     <input type="text" id="name" name="name" maxlength="100" required>
 
     <label for="number">Dorsal</label>
-    <input type="number" id="number" name="number" min="1" max="99" required>
+    <input type="number" id="number" name="number" min="1" max="25" required>
+
+    <label class="check-label">
+        <input type="checkbox" id="is_goalkeeper" name="is_goalkeeper" value="1">
+        Es portero
+    </label>
 
     <button type="submit">Añadir jugador</button>
 </form>
+{% else %}
+<p class="hint">Solo lectura. El entrenador del equipo o un administrador puede modificar la plantilla.</p>
 {% endif %}
+
+<p class="hint"><a href="{{ url_for('league_detail', league_id=team.league_id) }}">Volver a la liga</a></p>
 {% endblock %}

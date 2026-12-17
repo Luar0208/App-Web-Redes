@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+
+{% block title %}{{ player.name }}{% endblock %}
+{% block heading %}#{{ player.number }} {{ player.name }}{% endblock %}
+
+{% block content %}
+<p class="muted">
+    {% if player.team_id %}
+        Equipo: <a href="{{ url_for('team_detail', team_id=player.team_id) }}">{{ player.team_name }}</a>
+        · Liga: <a href="{{ url_for('league_detail', league_id=player.league_id) }}">{{ player.league_name }}</a>
+    {% else %}
+        Sin equipo (jugador dado de baja)
+    {% endif %}
+    · {% if player.is_goalkeeper %}Portero{% else %}Jugador de campo{% endif %}
+    · Elo: {{ player.elo }}
+    {% if not player.active %} · Baja: {{ player.left_at }}{% endif %}
+</p>
+
+<h2>Estadísticas</h2>
+<table class="table">
+    <tbody>
+        <tr><th>Partidos jugados</th><td>{{ stats.matches_played }}</td></tr>
+        <tr><th>Goles</th><td>{{ stats.goals }}</td></tr>
+        <tr><th>Asistencias</th><td>{{ stats.assists }}</td></tr>
+        <tr><th>Amarillas</th><td>{{ stats.yellow_cards }}</td></tr>
+        <tr><th>Rojas</th><td>{{ stats.red_cards }} (directas: {{ stats.direct_reds }}, doble amarilla: {{ stats.second_yellows }})</td></tr>
+    </tbody>
+</table>
+
+{% if stats.gk %}
+<h2>Estadísticas de portero</h2>
+<table class="table">
+    <tbody>
+        <tr><th>Partidos como portero</th><td>{{ stats.gk.matches_as_gk }}</td></tr>
+        <tr><th>Goles encajados</th><td>{{ stats.gk.goals_conceded }}</td></tr>
+        <tr><th>Porterías a cero</th><td>{{ stats.gk.clean_sheets }}</td></tr>
+    </tbody>
+</table>
+{% endif %}
+
+{% if stats.discipline %}
+<h2>Disciplina</h2>
+<table class="table">
+    <tbody>
+        <tr><th>Amarillas acumuladas</th><td>{{ stats.discipline.yellow_count }}/5</td></tr>
+        <tr><th>Sanciones pendientes</th><td>{{ stats.discipline.remaining_ban }} partido(s)</td></tr>
+        <tr><th>Roja directa</th><td>{{ stats.discipline.red_cards }}</td></tr>
+        <tr><th>Doble amarilla</th><td>{{ stats.discipline.second_yellows }}</td></tr>
+    </tbody>
+</table>
+{% endif %}
+
+<p class="hint">
+    {% if player.team_id %}
+        <a href="{{ url_for('team_detail', team_id=player.team_id) }}">Volver al equipo</a>
+    {% else %}
+        <a href="{{ url_for('leagues') }}">Volver a las ligas</a>
+    {% endif %}
+</p>
+{% endblock %}

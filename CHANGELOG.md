@@ -6,8 +6,36 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 ## [Unreleased]
 
 ### Planned
-- Editar y eliminar ligas/equipos con permisos de dueño.
-- Partidos, calendario y clasificación.
+- Desplegar en Alwaysdata con copia de seguridad previa y probar con la BD real.
+- Opcional: guía de despliegue en PythonAnywhere y `DEFENSA.md`.
+
+## [2026-12-17]
+
+### Added
+- Rol `admin` global y gestión de usuarios/roles (`/admin`, `/admin/usuarios`).
+- Entrenadores por equipo (`teams.user_id`) y permisos de solo lectura para el resto.
+- Plantillas de máximo 25 jugadores y 3 porteros; dorsales 1/13/25 para porteros y
+  2–25 para campo; edición y baja con historial (`team_id NULL`, `active=0`,
+  `left_at`); generador de 23 de campo + 2 porteros.
+- Ligas en estado borrador/activa/finalizada; iniciar, reiniciar, finalizar y
+  eliminar; exclusión de equipos incompletos sin borrado ni partidos.
+- Calendario doble vuelta por método del círculo, con descanso si hay equipos impares.
+- Partidos, alineaciones con portero designado y capitán, regla de mínimo 7, 3-0
+  administrativos por incomparecencia o por bajar de 7 durante el partido.
+- Eventos de partido (goles, asistencias, amarillas, rojas), doble amarilla,
+  sanciones acumulativas y tabla de sanciones.
+- Clasificación, Elo de equipo y jugador con recálculo, y predicción local
+  Elo+Poisson sin snapshots.
+- `manage.py` con `init-db`, `create-admin` y `backup-db`.
+- CSRF en todos los POST, migraciones idempotentes con `information_schema` y FKs
+  de `users` con `ON DELETE CASCADE`.
+- Plantillas nuevas y estilos responsive; pruebas unitarias en `tests/test_football.py`.
+
+### Changed
+- El registro crea usuarios con rol `user`; el primer admin se crea por consola.
+- Crear ligas y equipos pasa a ser exclusivo del admin.
+- `db.py` exige las variables de entorno y devuelve éxito/fracaso en `init_db()`.
+- `context.md` y `README.md` actualizados al estado implementado.
 
 ## [2026-12-11]
 

@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+
+{% block title %}Alineación {{ team_name }}{% endblock %}
+{% block heading %}Alineación: {{ team_name }} vs {{ opponent_name }}{% endblock %}
+
+{% block content %}
+<p class="muted">
+    Partido: <a href="{{ url_for('match_detail', match_id=match.id) }}">{{ match.home_name }} vs {{ match.away_name }}</a>
+    · Jornada {{ match.round_number }}
+    · Disponibles: {{ available|length }}
+</p>
+
+{% if available|length < 7 %}
+    <p class="notice">
+        Hay menos de 7 jugadores disponibles para {{ team_name }}. Si se intenta iniciar el partido,
+        se adjudicará 3-0 al rival por incomparecencia.
+    </p>
+{% else %}
+    <p class="hint">
+        {% if available|length >= 11 %}
+            Hay {{ available|length }} disponibles: marca exactamente 11 jugadores (10 de campo + 1 portero designado).
+        {% else %}
+            Hay {{ available|length }} disponibles (entre 7 y 10): deben alinearse todos.
+        {% endif %}
+    </p>
+{% endif %}
+
+{% if players %}
+<ul class="roster">
+    {% for p in players %}
+    <li class="roster-item {% if not p.available %}unavailable{% endif %}">
+        {% if available|length >= 7 and p.available %}
+        <label class="check-label lineup-check">
+            <input type="checkbox" name="player_id" value="{{ p.id }}" form="lineup-form" {% if p.id in preselected %}checked{% endif %}>
+            #{{ p.number }} {{ p.name }}
+            {% if p.is_goalkeeper %}<span class="badge badge-gk">portero</span>{% endif %}
+        </label>
+        {% else %}
+        <span>
+            #{{ p.number }} {{ p.name }}
+            {% if p.is_goalkeeper %}<span class="badge badge-gk">portero</span>{% endif %}
+        </span>
+        {% endif %}
+        <span class="muted">
+            {% if p.available %}
+                Elo {{ p.elo }} · Amarillas {{ p.yellow_count }}/5
+            {% else %}
+                <span class="badge badge-red">sancionado: {{ p.remaining_ban }} partido(s)</span>
+            {% endif %}
+        </span>
+    </li>
+    {% endfor %}
+</ul>
+{% else %}
+<p class="hint">Este equipo no tiene jugadores activos.</p>
+{% endif %}
+
+{% if available|length >= 7 %}
+<form id="lineup-form" action="{{ url_for('match_lineup', match_id=match.id, team_id=team_id) }}" method="POST" class="form" autocomplete="off">
+    <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+
+    <label for="goalkeeper_id">Portero designado</label>
+    <select id="goalkeeper_id" name="goalkeeper_id" required>
+        <option value="">Selecciona portero</option>
+        {% for p in available %}
+        <option value="{{ p.id }}" {% if preselected_gk is not none and p.id|int == preselected_gk|int %}selected{% endif %}>
+            #{{ p.number }} {{ p.name }}{% if p.is_goalkeeper %} (portero){% else %} (campo){% endif %}
+        </option>
+        {% endfor %}
+    </select>
+    <p class="hint">Si el equipo no tiene porteros disponibles, designa un jugador de campo; no sumará estadísticas de portero en su perfil.</p>
+
+    <label for="captain_id">Capitán del partido</label>
+    <select id="captain_id" name="captain_id" required>
+        <option value="">Selecciona capitán</option>
+        {% for p in available %}
+        <option value="{{ p.id }}" {% if preselected_captain is not none and p.id|int == preselected_captain|int %}selected{% endif %}>
+            #{{ p.number }} {{ p.name }}
+        </option>
+        {% endfor %}
+    </select>
+
+    <button type="submit">Guardar alineación</button>
+</form>
+{% endif %}
+
+<p class="hint">
+    <a href="{{ url_for('match_detail', match_id=match.id) }}">Volver al partido</a>
+</p>
+{% endblock %}

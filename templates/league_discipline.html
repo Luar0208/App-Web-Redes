@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+
+{% block title %}Sanciones — {{ league.name }}{% endblock %}
+{% block heading %}Sanciones — {{ league.name }}{% endblock %}
+
+{% block content %}
+<p class="muted">
+    Liga: <a href="{{ url_for('league_detail', league_id=league.id) }}">{{ league.name }}</a>
+</p>
+
+<p class="hint">
+    Reglas: 5 amarillas acumuladas = 1 partido de sanción (y se reinicia el contador);
+    2 amarillas en el mismo partido = roja + 1 partido; roja directa = 1 partido;
+    roja directa más la 5.ª amarilla en el mismo partido = 2 partidos.
+    Las sanciones se cumplen en el siguiente partido del equipo; una jornada de descanso no cuenta.
+</p>
+
+{% if rows %}
+<div class="table-wrap">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Equipo</th>
+                <th>Jugador</th>
+                <th>Dorsal</th>
+                <th>Posición</th>
+                <th>Amarillas</th>
+                <th>Rojas</th>
+                <th>Doble amarilla</th>
+                <th>Sanciones</th>
+                <th>Estado</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in rows %}
+            <tr>
+                <td>{{ row.team_name }}</td>
+                <td><a href="{{ url_for('player_detail', player_id=row.player_id) }}">{{ row.player_name }}</a></td>
+                <td>{{ row.number }}</td>
+                <td>{% if row.is_goalkeeper %}Portero{% else %}Campo{% endif %}</td>
+                <td>{{ row.yellow_count }}/5</td>
+                <td>{{ row.red_cards }}</td>
+                <td>{{ row.second_yellows }}</td>
+                <td>{{ row.bans_total }}</td>
+                <td>
+                    {% if row.suspended %}
+                        <span class="badge badge-red">Sancionado: {{ row.remaining_ban }} partido(s)</span>
+                    {% else %}
+                        <span class="badge badge-active">Disponible</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<p class="hint">No hay jugadores registrados en esta liga.</p>
+{% endif %}
+
+<p class="hint"><a href="{{ url_for('league_detail', league_id=league.id) }}">Volver a la liga</a></p>
+{% endblock %}

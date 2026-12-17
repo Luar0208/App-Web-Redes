@@ -4,29 +4,163 @@
 {% block heading %}{{ league.name }}{% endblock %}
 
 {% block content %}
-{% if session.get('user_id') %}
+<p class="muted">
+    Estado:
+    <span class="badge badge-{{ league.status }}">{{ league.status }}</span>
+    · Creada por {{ league.creator }}
+    {% if league.started_at %} · Inicio: {{ league.started_at }}{% endif %}
+    {% if league.finished_at %} · Fin: {{ league.finished_at }}{% endif %}
+</p>
+
+<div class="actions">
     {% if my_team %}
         <a class="button" href="{{ url_for('team_detail', team_id=my_team.id) }}">Ir a mi equipo</a>
-    {% else %}
-        <a class="button" href="{{ url_for('team_new', league_id=league.id) }}">Crear equipo</a>
     {% endif %}
+    <a class="button button-secondary" href="{{ url_for('league_discipline', league_id=league.id) }}">Sanciones</a>
+    {% if is_admin %}
+        <a class="button button-secondary" href="{{ url_for('league_edit', league_id=league.id) }}">Editar liga</a>
+        {% if league.status == 'draft' %}
+            <a class="button" href="{{ url_for('team_new', league_id=league.id) }}">Crear equipo</a>
+            <form class="inline-form" action="{{ url_for('league_start', league_id=league.id) }}" method="POST" onsubmit="return confirm('¿Iniciar la liga y generar el calendario?');">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                <button type="submit">Iniciar liga</button>
+            </form>
+        {% endif %}
+        {% if league.status == 'active' %}
+            <form class="inline-form" action="{{ url_for('league_finish', league_id=league.id) }}" method="POST" onsubmit="return confirm('¿Finalizar la liga?');">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                <button type="submit">Finalizar liga</button>
+            </form>
+        {% endif %}
+        {% if league.status != 'draft' %}
+            <form class="inline-form" action="{{ url_for('league_reset', league_id=league.id) }}" method="POST" onsubmit="return confirm('¿Reiniciar la liga? Se borrarán calendario, partidos y Elo.');">
+                <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="btn-warning">Reiniciar liga</button>
+            </form>
+        {% endif %}
+        <form class="inline-form" action="{{ url_for('league_delete', league_id=league.id) }}" method="POST" onsubmit="return confirm('¿Eliminar la liga completa? Esta acción no se puede deshacer.');">
+            <input type="hidden" name="_csrf_token" value="{{ csrf_token }}">
+            <button type="submit" class="btn-danger">Eliminar liga</button>
+        </form>
+    {% endif %}
+</div>
+
+<h2>Equipos</h2>
+{% if teams %}
+<div class="table-wrap">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>Equipo</th>
+                <th>Entrenador</th>
+                <th>Elo</th>
+                <th>Estado</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for team in teams %}
+            <tr>
+                <td><a href="{{ url_for('team_detail', team_id=team.id) }}">{{ team.name }}</a></td>
+                <td>{{ team.username }}</td>
+                <td>{{ team.elo }}</td>
+                <td>
+                    {% if team.enrolled %}
+                        <span class="badge badge-active">inscrito</span>
+                    {% else %}
+                        <span class="badge badge-excluded">excluido</span>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
 {% else %}
-    <p class="hint"><a href="{{ url_for('login') }}">Inicia sesión</a> para crear un equipo.</p>
+<p class="hint">Esta liga todavía no tiene equipos.{% if is_admin and league.status == 'draft' %} Crea el primero para empezar.{% endif %}</p>
 {% endif %}
 
 {% if teams %}
-<ul class="list">
-    {% for team in teams %}
-    <li>
-        <a class="list-item" href="{{ url_for('team_detail', team_id=team.id) }}">
-            <span>{{ team.name }}</span>
-            <span class="muted">{{ team.username }}</span>
-        </a>
-    </li>
+<h2>Clasificación</h2>
+<div class="table-wrap">
+    <table class="table">
+        <thead>
+            <tr>
+                <th>#</th>
+                <th>Equipo</th>
+                <th>PJ</th>
+                <th>G</th>
+                <th>E</th>
+                <th>P</th>
+                <th>GF</th>
+                <th>GC</th>
+                <th>DG</th>
+                <th>Pts</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in standings %}
+            <tr>
+                <td>{{ loop.index }}</td>
+                <td><a href="{{ url_for('team_detail', team_id=row.team_id) }}">{{ row.name }}</a></td>
+                <td>{{ row.played }}</td>
+                <td>{{ row.won }}</td>
+                <td>{{ row.drawn }}</td>
+                <td>{{ row.lost }}</td>
+                <td>{{ row.goals_for }}</td>
+                <td>{{ row.goals_against }}</td>
+                <td>{{ row.goal_difference }}</td>
+                <td><strong>{{ row.points }}</strong></td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% endif %}
+
+<h2>Calendario</h2>
+{% if rounds %}
+    {% for round in rounds %}
+    <section class="round">
+        <h3>Jornada {{ round.round_number }}</h3>
+        <ul class="match-list">
+            {% for match in round.matches %}
+            <li class="match-item">
+                <a href="{{ url_for('match_detail', match_id=match.id) }}">
+                    <span class="match-teams">{{ match.home_name }} vs {{ match.away_name }}</span>
+                    <span class="match-status">
+                        {% if match.home_goals is not none and match.away_goals is not none %}
+                            <strong>{{ match.home_goals }} - {{ match.away_goals }}</strong>
+                        {% endif %}
+                        {% if match.status == 'scheduled' %}
+                            Programado
+                        {% elif match.status == 'live' %}
+                            En juego
+                        {% elif match.status == 'finished' %}
+                            Finalizado
+                        {% else %}
+                            Adjudicado ({% if match.award_reason == 'no_show' %}incomparecencia{% else %}bajo mínimo{% endif %})
+                        {% endif %}
+                    </span>
+                </a>
+                {% if match.prediction %}
+                <p class="prediction-line">
+                    Predicción local (Elo+Poisson):
+                    local {{ (match.prediction.home_win * 100)|round(0)|int }}% ·
+                    empate {{ (match.prediction.draw * 100)|round(0)|int }}% ·
+                    visitante {{ (match.prediction.away_win * 100)|round(0)|int }}%
+                    · marcador más probable {{ match.prediction.likely_score[0] }}-{{ match.prediction.likely_score[1] }}
+                </p>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% if round.byes %}
+        <p class="muted">Descansa: {% for team in round.byes %}{{ team.name }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
+        {% endif %}
+    </section>
     {% endfor %}
-</ul>
 {% else %}
-<p class="hint">Esta liga todavía no tiene equipos.</p>
+<p class="hint">El calendario se genera al iniciar la liga.</p>
 {% endif %}
 
 <p class="hint"><a href="{{ url_for('leagues') }}">Volver a las ligas</a></p>
