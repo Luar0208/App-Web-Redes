@@ -87,9 +87,9 @@ source env/Scripts/activate
 # source env/bin/activate
 python -m pip install -r requirements.txt
 cp .env.example .env      # rellenar credenciales
-flask --app manage init-db
-flask --app manage create-admin
-flask --app __init__ run
+python -m flask --app manage init-db
+python -m flask --app manage create-admin
+python -m flask --app __init__ run
 ```
 
 Abrir `http://127.0.0.1:5000/raul/` (o la ruta según `URL_PREFIX`).
@@ -97,10 +97,13 @@ Abrir `http://127.0.0.1:5000/raul/` (o la ruta según `URL_PREFIX`).
 ### Comandos de gestión
 
 ```bash
-flask --app manage init-db       # crea o migra el esquema (idempotente)
-flask --app manage create-admin  # crea o promociona un admin (contraseña >= 8)
-flask --app manage backup-db     # copia con mysqldump en backups/
+python -m flask --app manage init-db       # crea o migra el esquema (idempotente)
+python -m flask --app manage create-admin  # crea o promociona un admin (contraseña >= 8)
+python -m flask --app manage backup-db     # copia con mysqldump en backups/
 ```
+
+Se usa `python -m flask` porque el ejecutable `flask` no puede importar `manage` en
+este proyecto: la carpeta raíz contiene `__init__.py`.
 
 ## Pruebas
 
@@ -234,7 +237,7 @@ La app puede usar SQLite en cuentas gratuitas de PythonAnywhere que no tengan My
 Guía paso a paso en [`PYTHONANYWHERE.md`](PYTHONANYWHERE.md) y plantilla WSGI en
 `pythonanywhere_wsgi.py`. Resumen: configurar `DB_ENGINE=sqlite`, `SECRET_KEY`,
 `URL_PREFIX=""`, instalar `requirements.txt`, usar la plantilla WSGI y ejecutar
-`flask --app manage init-db` / `create-admin` en la consola.
+`python -m flask --app manage init-db` / `create-admin` en la consola.
 
 ## Documentación
 

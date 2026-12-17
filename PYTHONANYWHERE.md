@@ -63,9 +63,12 @@ En la Bash console:
 ```bash
 workon mientorno
 cd ~/proyecto
-flask --app manage init-db
-flask --app manage create-admin
+python -m flask --app manage init-db
+python -m flask --app manage create-admin
 ```
+
+Usa siempre `python -m flask`: el ejecutable `flask` a secas no puede importar `manage`
+en este proyecto, porque la carpeta raíz contiene `__init__.py`.
 
 La conexión a SQLite crea el archivo `instance/app.sqlite3` si aún no existe. El
 comando `init-db` crea todas las tablas; además, la app lo intenta al arrancar.
@@ -83,11 +86,11 @@ git pull
 ```
 
 Si cambió `requirements.txt`, ejecuta `pip install -r requirements.txt`. Si hay cambios
-de esquema, ejecuta `flask --app manage init-db`. Después pulsa **Reload**.
+de esquema, ejecuta `python -m flask --app manage init-db`. Después pulsa **Reload**.
 
 ## Notas
 
-- Para guardar una copia SQLite: `flask --app manage backup-db`.
+- Para guardar una copia SQLite: `python -m flask --app manage backup-db`.
 - Mantén `instance/app.sqlite3` en el directorio de tu cuenta y no lo subas a Git.
 - SQLite es suficiente para una app de pruebas/uso ligero; para producción con varios
   usuarios concurrentes se recomienda una base de datos de servidor.
