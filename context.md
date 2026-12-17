@@ -25,8 +25,9 @@ middleware WSGI propio y se despliega automáticamente al hacer `git push` a la 
 
 ## Plan acordado (2026-12-17) — implementado
 
-El plan funcional cerrado el 2026-12-17 ya está implementado y desplegado (commit
-`c998c93`) en el código actual:
+El plan funcional cerrado el 2026-12-17 está implementado y desplegado (último
+commit `312bacd`, con `c998c93` y `efa1a18` como despliegues previos) en el código
+actual:
 admin global, entrenadores, plantillas, calendario, partidos, eventos, sanciones,
 Elo, predicción local, CSRF, `manage.py` y pruebas de lógica pura. Se mantiene aquí
 como referencia de las decisiones y reglas acordadas.
@@ -622,6 +623,30 @@ Resultado del despliegue de equipos sin dueño, objetivo y autocompletado (2026-
   cargada). Pendiente renovar `API_TOKEN` en `~/.deploy.env` para automatizar el
   reinicio.
 
+Resultado del despliegue de simulación, Elo aleatorio e historial (2026-12-17):
+
+- Commit desplegado: `312bacd` (`feat: añade simulación, Elo aleatorio e historial de
+  temporadas`), subido a `origin/develop` y `deploy/develop`.
+- Copia de seguridad previa: `/home/practicaredes2026/backups/app-web-redes-20261217-224110.sql`
+  (60 KB, `chmod 600`).
+- Migración idempotente aplicada con `flask --app manage init-db`: columnas
+  `teams.initial_elo` y `players.initial_elo` (`decimal(8,2) NOT NULL`) con backfill
+  `initial_elo = elo` en 25 equipos y 625 jugadores; tabla `season_archives` creada.
+- Datos conservados: 1 admin, 2 usuarios `user`, 2 ligas (1 `active`, 1 `draft`) y 0
+  archivos previos.
+- Validación por SSH dentro de una transacción con rollback: simulación del partido
+  2 (`finished`, 1-1, 22 alineaciones y 2 eventos), archivo de la liga 1 (snapshot
+  JSON de 53 KB con claves `version/league/standings/teams/players/discipline/rounds`,
+  6 jornadas, 3 equipos y 75 jugadores) y render de `history_detail.html`; rollback
+  confirmado (`season_archives` sigue en 0).
+- El hook volvió a registrar `ERROR: restart devolvio HTTP 401` (`Invalid token`); el
+  reinicio se completó manualmente desde el panel de Alwaysdata (worker nuevo
+  `3840612`).
+- Comprobación HTTP con el código nuevo: `/raul/`, `/raul/historial` y `/raul/ligas`
+  responden 200; GET a `/raul/ligas/2/aleatorizar-elo`, `/raul/ligas/1/simular` y
+  `/raul/partidos/2/simular` responde 405 (rutas POST cargadas). Sigue pendiente
+  renovar `API_TOKEN` en `~/.deploy.env`.
+
 ### Rollback / cambiar rama
 
 - **Volver a un commit anterior:** desplegar un commit/tag concreto a `develop`
@@ -675,8 +700,8 @@ Problemas frecuentes:
   válidas; en juego reinicia desde cero) y de temporada activa (pendientes en orden,
   Elo una vez, finaliza). Historial permanente en `season_archives` con snapshot
   JSON completo, archivado al finalizar/simular y visible en `/historial`; sobrevive
-  a reinicio/eliminación de la liga. Implementado con 37 pruebas en verde; pendiente
-  de despliegue.
+  a reinicio/eliminación de la liga. Implementado con 37 pruebas en verde y
+  desplegado en Alwaysdata el 2026-12-17 (commit `312bacd`).
 - **2026-12-17 — Plan funcional cerrado e implementado:** se acuerda y desarrolla
   una liga con admin global, entrenadores y usuarios de solo lectura; plantillas de
   máximo 25 jugadores y 3 porteros; generador de 23 de campo + 2 porteros; dorsales
@@ -740,7 +765,8 @@ Resumen; el detalle está en `CHANGELOG.md`.
 - **2026-12-17:** simulación de partido/temporada, Elo inicial aleatorio con
   **Aleatorizar Elo** en borrador, localía 30 en predicción, `initial_elo` y
   `season_archives` con historial permanente `/historial`; 37 pruebas en verde.
-  Pendiente de backup y despliegue en Alwaysdata.
+  **Desplegado** en Alwaysdata (commit `312bacd`) con copia previa de la BD,
+  migración verificada y reinicio manual desde el panel por HTTP 401 del hook.
 - **2026-12-17:** equipos sin dueño, objetivo de equipos 2–64 con **Completar liga**
   (plantillas 23 campo + 2 porteros) y autocompletado de alineaciones por Elo/portero
   real; `teams.user_id` nullable con `ON DELETE SET NULL`; 31 pruebas en verde.
@@ -764,22 +790,20 @@ Resumen; el detalle está en `CHANGELOG.md`.
 
 ## Pendientes / roadmap
 
-Estado local (2026-12-17): ampliación de simulación, Elo aleatorio e historial
-implementada con 37 pruebas unitarias en verde, pendiente de commit/despliegue. En
-producción están desplegados `c998c93` y `efa1a18` (migración verificada); la BD real
-tiene **1 admin y 2 usuarios `user`** (la documentación antigua decía 3 usuarios y
-ningún admin).
+Estado (2026-12-17): ampliación de simulación, Elo aleatorio e historial
+implementada con 37 pruebas unitarias en verde y **desplegada** en producción
+(commit `312bacd`, push a `origin/develop` y `deploy/develop`). En producción están
+desplegados `c998c93`, `efa1a18` y `312bacd`; la BD real tiene **1 admin y 2 usuarios
+`user`** (la documentación antigua decía 3 usuarios y ningún admin).
 
 Próximos pasos:
 
-1. Commit y push de esta ampliación a `origin/develop` y `deploy/develop`, con
-   backup previo de la BD por las nuevas columnas (`initial_elo`) y la tabla
-   `season_archives`.
-2. Verificar la migración en producción y probar simulación/archivo/historial con
-   datos de prueba (idealmente en transacción con rollback).
-3. Si el hook vuelve a devolver `ERROR: restart devolvio HTTP 401`, renovar
-   `API_TOKEN` en `~/.deploy.env` o reiniciar manualmente desde el panel.
-4. Opcional: adaptación/documentación para PythonAnywhere y `DEFENSA.md`.
+1. Renovar `API_TOKEN` en `~/.deploy.env` para que el hook automatice el reinicio
+   (sigue devolviendo `HTTP 401`/`Invalid token`).
+2. Opcional: probar con sesión admin los botones **Aleatorizar Elo**, **Simular
+   partido** y **Simular temporada** en la interfaz (los helpers de simulación,
+   archivado y render ya se validaron con rollback).
+3. Opcional: adaptación/documentación para PythonAnywhere y `DEFENSA.md`.
 
 ## Seguridad
 

@@ -217,10 +217,12 @@ flask --app manage init-db
 El esquema se crea/migra de forma idempotente y la app carga las credenciales de
 `~/raul/.env`. Ver `context.md` para detalles del hook, logs y rollback.
 
-Estado desplegado (2026-12-17): commit `efa1a18` en Alwaysdata, con copia previa
-`~/backups/pre-ampliacion-2026-12-17-220712.sql` y migración verificada
-(`leagues.team_target`, `teams.user_id NULL`, `fk_team_user SET NULL`). El hook
-debe renovar su `API_TOKEN` para automatizar el reinicio (devolvió HTTP 401).
+Estado desplegado (2026-12-17): commit `312bacd` en Alwaysdata, con copia previa
+`/home/practicaredes2026/backups/app-web-redes-20261217-224110.sql` y migración
+verificada (`initial_elo` en equipos/jugadores con backfill y tabla
+`season_archives`). Antes se desplegaron `efa1a18` y `c998c93`. El hook debe
+renovar su `API_TOKEN` para automatizar el reinicio (devolvió HTTP 401); el reinicio
+de esta versión se hizo manualmente desde el panel.
 
 ### Alternativa: PythonAnywhere
 

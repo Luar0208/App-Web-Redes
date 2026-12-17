@@ -43,9 +43,19 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 - `README.md`, `context.md` y estilos de historial actualizados.
 
 ### Deployment
-- Pendiente de desplegar en Alwaysdata; requiere backup previo por las nuevas
-  columnas y tabla `season_archives`. Renovar antes `API_TOKEN` de `~/.deploy.env`
-  para evitar el HTTP 401 del hook.
+- Desplegado en Alwaysdata el 2026-12-17 (commit `312bacd`) con copia previa
+  `/home/practicaredes2026/backups/app-web-redes-20261217-224110.sql` (`chmod 600`).
+- Migración verificada: `teams.initial_elo` y `players.initial_elo` creadas con
+  backfill (`initial_elo = elo` en 25 equipos y 625 jugadores) y tabla
+  `season_archives` creada. Datos conservados: 1 admin, 2 usuarios `user` y 2 ligas.
+- Simulación y archivado probados por SSH dentro de una transacción con rollback
+  (partido simulado, 22 alineaciones, eventos, snapshot JSON de 53 KB y render del
+  detalle); sin cambios persistidos.
+- El hook devolvió `HTTP 401` (`Invalid token`); el reinicio se completó manualmente
+  desde el panel de Alwaysdata (worker nuevo `3840612`). Verificado en producción:
+  `/raul/`, `/raul/historial` y `/raul/ligas` responden 200, y las rutas POST de
+  aleatorizar/simular responden 405 a GET. Sigue pendiente renovar `API_TOKEN` en
+  `~/.deploy.env` para automatizar reinicios.
 
 ## [2026-12-17] — Equipos sin dueño, objetivo y autocompletado
 
