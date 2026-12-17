@@ -3,7 +3,7 @@
 Todos los cambios relevantes de este proyecto se documentan aquí.
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
 
-## [Unreleased]
+## [2026-12-17] — Equipos sin dueño, objetivo y autocompletado
 
 ### Added
 - Equipos sin dueño (`teams.user_id NULL`), gestionables solo por admin y con
@@ -23,11 +23,18 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.0.0/).
   los equipos existentes.
 - `README.md`, `context.md` y pruebas actualizados.
 
+### Deployment
+- Desplegado en Alwaysdata el 2026-12-17 (commit `efa1a18`) con copia previa
+  `~/backups/pre-ampliacion-2026-12-17-220712.sql` y migración verificada
+  (`leagues.team_target`, `teams.user_id` nullable y `fk_team_user` con `SET NULL`).
+- El hook devolvió HTTP 401 por `API_TOKEN` caducado; el reinicio se completó
+  manualmente desde el panel de Alwaysdata.
+
 ### Planned
-- Desplegar en Alwaysdata con copia de seguridad previa y probar con la BD real.
+- Renovar `API_TOKEN` en `~/.deploy.env` para automatizar el reinicio.
 - Opcional: guía de despliegue en PythonAnywhere y `DEFENSA.md`.
 
-## [2026-12-17]
+## [2026-12-17] — Liga completa con roles, partidos, sanciones y Elo
 
 ### Added
 - Rol `admin` global y gestión de usuarios/roles (`/admin`, `/admin/usuarios`).

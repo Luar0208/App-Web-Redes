@@ -544,6 +544,25 @@ Resultado del despliegue de la liga completa (2026-12-17):
   Alwaysdata; el token de `~/.deploy.env` debe renovarse. Aun así uWSGI se reinició
   esa misma noche y la app nueva quedó sirviendo con el esquema migrado.
 
+Resultado del despliegue de equipos sin dueño, objetivo y autocompletado (2026-12-17):
+
+- Commit desplegado: `efa1a18` (`feat: añade equipos sin dueño, completar liga y
+  autocompletado`), subido a `origin/develop` y a `deploy/develop`.
+- Copia de seguridad previa: `/home/practicaredes2026/backups/pre-ampliacion-2026-12-17-220712.sql`
+  (7 tablas, 18K, `chmod 600`). Se eliminó el intento vacío
+  `pre-ampliacion-2026-12-17-220707.sql`.
+- Migración idempotente aplicada con `init_db()`: `leagues.team_target`
+  `smallint(5) unsigned NULL`, `teams.user_id` nullable y `fk_team_user` con
+  `DELETE_RULE = SET NULL`. Datos conservados (1 liga, 3 equipos, 75 jugadores y
+  3 usuarios); sigue sin haber admin.
+- El hook volvió a registrar `ERROR: restart devolvio HTTP 401`; el reinicio se hizo
+  manualmente desde el panel de Alwaysdata (SIGHUP a las 22:11:54, worker nuevo
+  `3803544`).
+- Comprobación HTTP con el código nuevo: `/raul/`, `/raul/ligas` y `/raul/login`
+  responden 200; `GET /raul/ligas/1/completar` responde 405 (ruta solo POST ya
+  cargada). Pendiente renovar `API_TOKEN` en `~/.deploy.env` para automatizar el
+  reinicio.
+
 ### Rollback / cambiar rama
 
 - **Volver a un commit anterior:** desplegar un commit/tag concreto a `develop`
@@ -604,8 +623,10 @@ Problemas frecuentes:
   con entrenador opcional que sobreviven al borrado del usuario (`ON DELETE SET
   NULL`), objetivo de liga 2–64 con **Completar liga** (equipos `Equipo N` con 23
   campo + 2 porteros) y autocompletado de alineaciones por Elo y portero real. La
-  eliminación de usuario ya no borra sus equipos. Implementado y verificado con 31
-  pruebas unitarias; pendiente de despliegue.
+  eliminación de usuario ya no borra sus equipos. Implementado, verificado con 31
+  pruebas unitarias y desplegado en Alwaysdata el 2026-12-17 (commit `efa1a18`) con
+  copia previa de la BD, migración verificada y reinicio manual desde el panel
+  (el hook devolvió HTTP 401 por `API_TOKEN` caducado).
 - **2026-12-15 — Corrección de acceso a BD:** el sitio no tenía variables de
   entorno y `db.py` caía en valores por defecto de otra cuenta (`mysql-raul`,
   usuario `raul`), provocando `Access denied` al registrar. Solución: `~/raul/.env`
@@ -649,7 +670,8 @@ Resumen; el detalle está en `CHANGELOG.md`.
 - **2026-12-17:** equipos sin dueño, objetivo de equipos 2–64 con **Completar liga**
   (plantillas 23 campo + 2 porteros) y autocompletado de alineaciones por Elo/portero
   real; `teams.user_id` nullable con `ON DELETE SET NULL`; 31 pruebas en verde.
-  Pendiente de despliegue.
+  **Desplegado** en Alwaysdata (commit `efa1a18`) con copia previa de la BD y
+  migración verificada; reinicio manual desde el panel por HTTP 401 del hook.
 - **2026-12-17:** plan funcional cerrado e **implementado y desplegado** (commit
   `c998c93`): admin global, entrenadores, plantillas de 25, generador, calendario
   doble vuelta, partidos, alineaciones, eventos, sanciones, Elo, predicción local,
@@ -668,18 +690,16 @@ Resumen; el detalle está en `CHANGELOG.md`.
 
 ## Pendientes / roadmap
 
-Implementación desplegada en Alwaysdata (commit `c998c93`) con copia previa de la BD
-y migración verificada; la ampliación actual está implementada localmente y con 31
-pruebas unitarias en verde, pendiente de desplegar. Próximos pasos:
+Implementación y ampliación desplegadas en Alwaysdata (commits `c998c93` y
+`efa1a18`) con copias previas de la BD, migración verificada y 31 pruebas unitarias
+en verde. Próximos pasos:
 
 1. Renovar `API_TOKEN` en `~/.deploy.env` para que el hook reinicie sin HTTP 401.
 2. Crear/promocionar el primer admin con `flask --app manage create-admin`
-   (actualmente hay 4 usuarios `user` y ningún admin).
-3. Desplegar la ampliación con copia previa de la BD y verificar `team_target`,
-   `teams.user_id` nullable y `fk_team_user` con `SET NULL`.
-4. Prueba manual con BD real: liga con 2+ equipos, **Completar liga**, calendario,
+   (actualmente hay 3 usuarios y ningún admin).
+3. Prueba manual con BD real: liga con 2+ equipos, **Completar liga**, calendario,
    alineaciones manuales y autocompletadas, eventos, sanción, Elo y predicción.
-5. Opcional: adaptación/documentación para PythonAnywhere y `DEFENSA.md`.
+4. Opcional: adaptación/documentación para PythonAnywhere y `DEFENSA.md`.
 
 Pendiente de decisión: ninguna; el plan está cerrado.
 

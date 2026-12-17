@@ -194,6 +194,11 @@ flask --app manage init-db
 El esquema se crea/migra de forma idempotente y la app carga las credenciales de
 `~/raul/.env`. Ver `context.md` para detalles del hook, logs y rollback.
 
+Estado desplegado (2026-12-17): commit `efa1a18` en Alwaysdata, con copia previa
+`~/backups/pre-ampliacion-2026-12-17-220712.sql` y migración verificada
+(`leagues.team_target`, `teams.user_id NULL`, `fk_team_user SET NULL`). El hook
+debe renovar su `API_TOKEN` para automatizar el reinicio (devolvió HTTP 401).
+
 ### Alternativa: PythonAnywhere
 
 La app es portable a PythonAnywhere con MySQL propio: configurar `DB_*`,
